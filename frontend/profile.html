@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Профиль — FaceAccess</title>
+    <meta name="theme-color" content="#0d6efd">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="profile">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+        
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+            
+            <div class="page-content">
+                <div class="row g-3">
+                    <!-- Аватар и основная информация -->
+                    <div class="col-lg-4">
+                        <div class="card text-center">
+                            <div class="card-body">
+                                <div class="avatar avatar-lg mx-auto mb-3" style="background: #0d6efd;">ИА</div>
+                                <h4 class="mb-1">Илья Админов</h4>
+                                <p class="text-muted mb-3">Администратор системы</p>
+                                <button class="btn btn-outline-primary btn-sm mb-3">
+                                    <i class="bi bi-camera me-1"></i>Сменить аватар
+                                </button>
+                                <div>
+                                    <a href="login.html" class="btn btn-outline-danger btn-sm" onclick="localStorage.removeItem('fa-auth')">
+                                        <i class="bi bi-box-arrow-right me-1"></i>Выйти из системы
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Личные данные -->
+                    <div class="col-lg-8">
+                        <div class="card mb-3">
+                            <div class="card-header"><i class="bi bi-person-fill me-2"></i>Личные данные</div>
+                            <div class="card-body">
+                                <form>
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label class="form-label">Имя</label>
+                                            <input type="text" class="form-control" value="Илья">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label">Фамилия</label>
+                                            <input type="text" class="form-control" value="Админов">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label">Email</label>
+                                            <input type="email" class="form-control" value="admin@faceaccess.ru">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label">Телефон</label>
+                                            <input type="tel" class="form-control" value="+7 900 111-22-33">
+                                        </div>
+                                    </div>
+                                    <button type="button" class="btn btn-primary mt-3"><i class="bi bi-check-lg me-1"></i>Сохранить изменения</button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <!-- Смена пароля -->
+                        <div class="card mb-3">
+                            <div class="card-header"><i class="bi bi-lock-fill me-2"></i>Смена пароля</div>
+                            <div class="card-body">
+                                <form>
+                                    <div class="mb-3">
+                                        <label class="form-label">Текущий пароль</label>
+                                        <input type="password" class="form-control">
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label">Новый пароль</label>
+                                        <input type="password" class="form-control">
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label">Повторите пароль</label>
+                                        <input type="password" class="form-control">
+                                    </div>
+                                    <button type="button" class="btn btn-primary"><i class="bi bi-key me-1"></i>Сменить пароль</button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <!-- История действий -->
+                        <div class="card">
+                            <div class="card-header"><i class="bi bi-clock-history me-2"></i>История действий (аудит)</div>
+                            <div class="list-group list-group-flush">
+                                <div class="list-group-item d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <i class="bi bi-person-plus-fill text-success me-2"></i>
+                                        Добавлен человек: Анна Смирнова
+                                    </div>
+                                    <small class="text-muted">10.03.2026, 10:24</small>
+                                </div>
+                                <div class="list-group-item d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <i class="bi bi-gear-fill text-primary me-2"></i>
+                                        Изменены настройки камеры #1
+                                    </div>
+                                    <small class="text-muted">10.03.2026, 09:40</small>
+                                </div>
+                                <div class="list-group-item d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <i class="bi bi-box-arrow-in-right text-info me-2"></i>
+                                        Вход в систему
+                                    </div>
+                                    <small class="text-muted">10.03.2026, 08:00</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>

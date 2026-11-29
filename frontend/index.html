@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Дашборд — FaceAccess</title>
+    <meta name="theme-color" content="#0d6efd">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="dashboard">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+        
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+            
+            <div class="page-content">
+                <!-- Статистика -->
+                <div class="row g-3 mb-4">
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Всего в базе</div>
+                                        <div class="h3 mb-0">156</div>
+                                        <small class="text-success"><i class="bi bi-arrow-up"></i> +12% за месяц</small>
+                                    </div>
+                                    <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                                        <i class="bi bi-people-fill"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Сегодня пришли</div>
+                                        <div class="h3 mb-0">142</div>
+                                        <small class="text-muted">из 156 записей</small>
+                                    </div>
+                                    <div class="stat-icon bg-success bg-opacity-10 text-success">
+                                        <i class="bi bi-check-circle-fill"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Опоздали</div>
+                                        <div class="h3 mb-0">9</div>
+                                        <small class="text-warning"><i class="bi bi-arrow-up"></i> +2 к вчера</small>
+                                    </div>
+                                    <div class="stat-icon bg-warning bg-opacity-10 text-warning">
+                                        <i class="bi bi-clock-fill"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Не пришли</div>
+                                        <div class="h3 mb-0">7</div>
+                                        <small class="text-danger"><i class="bi bi-arrow-down"></i> -3 к вчера</small>
+                                    </div>
+                                    <div class="stat-icon bg-danger bg-opacity-10 text-danger">
+                                        <i class="bi bi-person-x-fill"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Среднее время</div>
+                                        <div class="h3 mb-0">08:34</div>
+                                        <small class="text-muted">по всем группам</small>
+                                    </div>
+                                    <div class="stat-icon bg-info bg-opacity-10 text-info">
+                                        <i class="bi bi-clock-history"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="card stat-card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="text-muted small">Сейчас в здании</div>
+                                        <div class="h3 mb-0">87</div>
+                                        <small class="text-success"><span class="live-dot me-1"></span>обновлено только что</small>
+                                    </div>
+                                    <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                                        <i class="bi bi-building"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Графики -->
+                <div class="row g-3 mb-4">
+                    <div class="col-lg-8">
+                        <div class="card h-100">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-bar-chart-fill me-2"></i>Посещаемость за неделю</span>
+                                <div class="btn-group btn-group-sm">
+                                    <button class="btn btn-outline-primary active">Текущая неделя</button>
+                                    <button class="btn btn-outline-primary">Прошлая</button>
+                                </div>
+                            </div>
+                            <div class="card-body">
+                                <div style="height: 280px;">
+                                    <canvas id="attendanceChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-4">
+                        <div class="card h-100">
+                            <div class="card-header">
+                                <i class="bi bi-pie-chart-fill me-2"></i>Статусы сегодня
+                            </div>
+                            <div class="card-body">
+                                <div style="height: 280px;">
+                                    <canvas id="statusPieChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-lg-8">
+                        <div class="card">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-graph-up me-2"></i>Динамика посещаемости за месяц</span>
+                                <button class="btn btn-sm btn-outline-primary no-print"><i class="bi bi-printer me-1"></i>Печать</button>
+                            </div>
+                            <div class="card-body">
+                                <div style="height: 260px;">
+                                    <canvas id="monthTrendChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-4">
+                        <div class="card">
+                            <div class="card-header">
+                                <i class="bi bi-fire me-2"></i>Топ-5 «жаворонков»
+                            </div>
+                            <div class="list-group list-group-flush">
+                                <div class="list-group-item d-flex align-items-center gap-2">
+                                    <span class="badge bg-warning">1</span>
+                                    <span class="avatar avatar-sm" style="background:#0d6efd">АС</span>
+                                    <div class="flex-grow-1">
+                                        <div class="fw-semibold">Анна Смирнова</div>
+                                        <small class="text-muted">10 класс</small>
+                                    </div>
+                                    <div class="text-end">
+                                        <div class="fw-semibold">08:12</div>
+                                        <small class="text-success">стабильно</small>
+                                    </div>
+                                </div>
+                                <div class="list-group-item d-flex align-items-center gap-2">
+                                    <span class="badge bg-secondary">2</span>
+                                    <span class="avatar avatar-sm" style="background:#198754">КА</span>
+                                    <div class="flex-grow-1">
+                                        <div class="fw-semibold">Константин Агафонов</div>
+                                        <small class="text-muted">10 класс</small>
+                                    </div>
+                                    <div class="text-end">
+                                        <div class="fw-semibold">08:18</div>
+                                        <small class="text-success">стабильно</small>
+                                    </div>
+                                </div>
+                                <div class="list-group-item d-flex align-items-center gap-2">
+                                    <span class="badge bg-secondary">3</span>
+                                    <span class="avatar avatar-sm" style="background:#d63384">МП</span>
+                                    <div class="flex-grow-1">
+                                        <div class="fw-semibold">Мария Петрова</div>
+                                        <small class="text-muted">11 класс</small>
+                                    </div>
+                                    <div class="text-end">
+                                        <div class="fw-semibold">08:22</div>
+                                        <small class="text-success">стабильно</small>
+                                    </div>
+                                </div>
+                                <div class="list-group-item d-flex align-items-center gap-2">
+                                    <span class="badge bg-secondary">4</span>
+                                    <span class="avatar avatar-sm" style="background:#fd7e14">ДС</span>
+                                    <div class="flex-grow-1">
+                                        <div class="fw-semibold">Дмитрий Соколов</div>
+                                        <small class="text-muted">10 класс</small>
+                                    </div>
+                                    <div class="text-end">
+                                        <div class="fw-semibold">08:25</div>
+                                        <small class="text-muted">иногда опаздывает</small>
+                                    </div>
+                                </div>
+                                <div class="list-group-item d-flex align-items-center gap-2">
+                                    <span class="badge bg-secondary">5</span>
+                                    <span class="avatar avatar-sm" style="background:#20c997">ЕВ</span>
+                                    <div class="flex-grow-1">
+                                        <div class="fw-semibold">Елена Волкова</div>
+                                        <small class="text-muted">11 класс</small>
+                                    </div>
+                                    <div class="text-end">
+                                        <div class="fw-semibold">08:28</div>
+                                        <small class="text-muted">иногда опаздывает</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Тепловая карта -->
+                <div class="card mb-4">
+                    <div class="card-header">
+                        <i class="bi bi-geo-alt-fill me-2"></i>Пиковые часы
+                        <small class="text-muted ms-2">Интенсивность = количество проходов</small>
+                    </div>
+                    <div class="card-body">
+                        <div class="heatmap" id="heatmap"></div>
+                    </div>
+                </div>
+
+                <!-- Таблица посещений -->
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <span><i class="bi bi-table me-2"></i>Посещения сегодня</span>
+                        <div class="d-flex gap-2">
+                            <a href="attendance.html" class="btn btn-sm btn-outline-primary"><i class="bi bi-funnel me-1"></i>Фильтры</a>
+                            <button class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1"></i>Excel</button>
+                            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Фото</th>
+                                    <th>Имя</th>
+                                    <th>Группа</th>
+                                    <th>Вход</th>
+                                    <th>Выход</th>
+                                    <th>Статус</th>
+                                    <th>Действия</th>
+                                </tr>
+                            </thead>
+                            <tbody id="attendanceTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/charts.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            renderAttendanceRows('attendanceTableBody', DEMO_ATTENDANCE, false);
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Аналитика — FaceAccess</title>
+    <meta name="theme-color" content="#0d6efd">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="analytics">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+        
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+            
+            <div class="page-content">
+                <h1 class="h4 mb-4">Аналитика</h1>
+
+                <!-- AI-прогноз -->
+                <div class="card mb-4 border-primary">
+                    <div class="card-body">
+                        <div class="d-flex align-items-start gap-3">
+                            <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                                <i class="bi bi-robot"></i>
+                            </div>
+                            <div class="flex-grow-1">
+                                <h5 class="mb-1">AI-прогноз на завтра</h5>
+                                <p class="mb-2">Завтра вероятнее всего опоздают <strong>3 человека</strong> (вероятность 78%).</p>
+                                <div class="d-flex gap-4">
+                                    <div>
+                                        <div class="text-muted small">Ожидается</div>
+                                        <div class="h5 mb-0">148</div>
+                                    </div>
+                                    <div>
+                                        <div class="text-muted small">Опозданий</div>
+                                        <div class="h5 mb-0 text-warning">3</div>
+                                    </div>
+                                    <div>
+                                        <div class="text-muted small">Отсутствий</div>
+                                        <div class="h5 mb-0 text-danger">5</div>
+                                    </div>
+                                </div>
+                                <small class="text-muted">Модель обучена на последних 90 днях посещаемости.</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Аномалии -->
+                <div class="card mb-4">
+                    <div class="card-header"><i class="bi bi-exclamation-triangle-fill me-2"></i>Аномалии</div>
+                    <div class="list-group list-group-flush">
+                        <div class="list-group-item">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <div class="fw-semibold">Иванов обычно приходит в 08:30</div>
+                                    <small class="text-muted">Сегодня вошёл в 09:15 — проверить</small>
+                                </div>
+                                <button class="btn btn-sm btn-outline-primary">Разобрать</button>
+                            </div>
+                        </div>
+                        <div class="list-group-item">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <div class="fw-semibold">Волкова не пришла 3 дня подряд</div>
+                                    <small class="text-muted">Ранее отсутствовала максимум 1 день</small>
+                                </div>
+                                <button class="btn btn-sm btn-outline-primary">Разобрать</button>
+                            </div>
+                        </div>
+                        <div class="list-group-item">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <div class="fw-semibold">Пик входа в 08:15 вместо 08:30</div>
+                                    <small class="text-muted">Нагрузка на турникет выросла на 22%</small>
+                                </div>
+                                <button class="btn btn-sm btn-outline-primary">Разобрать</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Графики -->
+                <div class="row g-3 mb-4">
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header">
+                                <i class="bi bi-bar-chart-fill me-2"></i>Сравнение периодов
+                                <div class="btn-group btn-group-sm float-end">
+                                    <button class="btn btn-outline-primary active">Этот месяц vs прошлый</button>
+                                    <button class="btn btn-outline-primary">Этот год vs прошлый</button>
+                                </div>
+                            </div>
+                            <div class="card-body">
+                                <div style="height: 280px;">
+                                    <canvas id="compareChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header"><i class="bi bi-bullseye me-2"></i>Кластеры поведения</div>
+                            <div class="card-body">
+                                <div style="height: 280px;">
+                                    <canvas id="clusterChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-4">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-graph-up me-2"></i>Динамика за 7 месяцев</span>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div style="height: 280px;">
+                            <canvas id="dynamicsChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Кластеры -->
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <div class="card stat-card h-100 border-success">
+                            <div class="card-body">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <i class="bi bi-sunrise-fill text-success fs-3"></i>
+                                    <h5 class="mb-0">«Жаворонки»</h5>
+                                    <span class="badge bg-success ms-auto">62 чел.</span>
+                                </div>
+                                <p class="mb-0 small">Приходят стабильно до 08:20. Пунктуальность 96%.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card stat-card h-100 border-warning">
+                            <div class="card-body">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <i class="bi bi-moon-stars-fill text-warning fs-3"></i>
+                                    <h5 class="mb-0">«Совы»</h5>
+                                    <span class="badge bg-warning ms-auto">28 чел.</span>
+                                </div>
+                                <p class="mb-0 small">Среднее время прихода 09:05. Опоздания в 40% дней.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card stat-card h-100 border-danger">
+                            <div class="card-body">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <i class="bi bi-question-circle-fill text-danger fs-3"></i>
+                                    <h5 class="mb-0">«Нестабильные»</h5>
+                                    <span class="badge bg-danger ms-auto">15 чел.</span>
+                                </div>
+                                <p class="mb-0 small">Разброс времени прихода более 1 часа.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/charts.js"></script>
+</body>
+</html>

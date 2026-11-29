@@ -1,0 +1,13 @@
+# Зафиксированные версии критичных зависимостей (Python 3.10–3.11)
+# Пункт 2.4 + Вектор 1 (152-ФЗ) + Вектор 2 (ONNX Runtime)
+opencv-python==4.10.0.84
+deepface==0.0.93
+tensorflow==2.16.2
+tf-keras==2.16.0
+onnxruntime==1.19.2
+cryptography==43.0.1
+numpy==1.26.4
+flask==3.0.3
+pytest==8.3.3
+psutil==6.0.0
+pyttsx3==2.98

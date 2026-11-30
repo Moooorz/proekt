@@ -1,0 +1,41 @@
+# Виртуальные окружения
+venv/
+.venv/
+env/
+
+# Кэш Python и pytest
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Веса моделей DeepFace (скачиваются автоматически в ~/.deepface)
+~/.deepface/
+.deepface/
+weights/
+*.h5
+*.onnx
+
+# Секреты и окружение (152-ФЗ — никогда не коммитить!)
+.env
+.env.local
+
+# Локальные датасеты, SQLite и базы эмбеддингов
+dataset/
+backend/data/
+*.db
+*.sqlite3
+faces_db.json
+faces_db.json.enc
+*.enc
+*.tmp
+*.log
+
+# IDE
+.vscode/
+.idea/
+.DS_Store

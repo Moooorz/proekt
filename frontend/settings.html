@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Настройки — FaceAccess</title>
+    <meta name="theme-color" content="#0d6efd">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+    <link href="css/dark-theme.css" rel="stylesheet">
+    <link href="css/animations.css" rel="stylesheet">
+</head>
+<body data-page="settings">
+    <div class="app-wrapper">
+        <aside class="sidebar" id="sidebar"></aside>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+        <main class="main-area">
+            <header class="topbar" id="topbar"></header>
+
+            <div class="page-content">
+                <h1 class="h4 mb-4">Настройки</h1>
+
+                <!-- Табы -->
+                <ul class="nav nav-tabs mb-4">
+                    <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#tab-camera"><i class="bi bi-camera me-1"></i>Камера</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-recognition"><i class="bi bi-fingerprint me-1"></i>Распознавание</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-notifications"><i class="bi bi-bell me-1"></i>Уведомления</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-appearance"><i class="bi bi-palette me-1"></i>Оформление</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-backup"><i class="bi bi-shield-check me-1"></i>Резервное копирование</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-users"><i class="bi bi-people me-1"></i>Пользователи</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-logs"><i class="bi bi-journal-text me-1"></i>Логи</a></li>
+                    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#tab-about"><i class="bi bi-info-circle me-1"></i>О системе</a></li>
+                </ul>
+
+                <div class="tab-content">
+                    <!-- Камера -->
+                    <div class="tab-pane fade show active" id="tab-camera">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-camera-fill me-2"></i>Настройки камеры</div>
+                            <div class="card-body">
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label">Устройство</label>
+                                        <select class="form-select" id="setCamDevice">
+                                            <option>Камера #1 (USB 2.0)</option>
+                                            <option>Камера #2 (встроенная)</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label">Разрешение</label>
+                                        <select class="form-select" id="setCamRes">
+                                            <option value="1280x720">1280×720</option>
+                                            <option value="1920x1080">1920×1080</option>
+                                            <option value="640x480">640×480</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label">Частота сканирования (кадр/сек)</label>
+                                        <input type="range" class="form-range" id="setCamFps" min="1" max="30" value="10">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label">Макс. лиц в кадре</label>
+                                        <input type="number" class="form-control" id="setCamMaxFaces" value="10" min="1" max="50">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Распознавание -->
+                    <div class="tab-pane fade" id="tab-recognition">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-fingerprint me-2"></i>Порог распознавания</div>
+                            <div class="card-body">
+                                <label class="form-label">Строгость: <strong id="setRecThresholdVal">85%</strong></label>
+                                <input type="range" class="form-range" id="setRecThreshold" min="50" max="99" value="85">
+                                <div class="d-flex justify-content-between text-muted small">
+                                    <span>Мягкий (50%)</span>
+                                    <span>Строгий (99%)</span>
+                                </div>
+                                <div class="form-check form-switch mt-3">
+                                    <input class="form-check-input" type="checkbox" id="livenessCheck" checked>
+                                    <label class="form-check-label" for="livenessCheck">Проверка живости (liveness detection)</label>
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="antiSpoof" checked>
+                                    <label class="form-check-label" for="antiSpoof">Анти-спуфинг (защита от фото/масок)</label>
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="emotionDetect" checked>
+                                    <label class="form-check-label" for="emotionDetect">Определение эмоций</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Уведомления -->
+                    <div class="tab-pane fade" id="tab-notifications">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-bell-fill me-2"></i>Каналы уведомлений</div>
+                            <div class="card-body">
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input" type="checkbox" id="notifTelegram">
+                                    <label class="form-check-label" for="notifTelegram">Telegram (задайте TELEGRAM_BOT_TOKEN в .env)</label>
+                                </div>
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input" type="checkbox" id="notifEmail">
+                                    <label class="form-check-label" for="notifEmail">Email (задайте SMTP_* в .env)</label>
+                                </div>
+                                <div class="form-check form-switch mb-3">
+                                    <input class="form-check-input" type="checkbox" id="notifPush" checked>
+                                    <label class="form-check-label" for="notifPush">Уведомления в интерфейсе</label>
+                                </div>
+                                <h6>События</h6>
+                                <div class="form-check"><input class="form-check-input" type="checkbox" id="notifOnLate" checked><label class="form-check-label" for="notifOnLate">Опоздание</label></div>
+                                <div class="form-check"><input class="form-check-input" type="checkbox" id="notifOnAbsent" checked><label class="form-check-label" for="notifOnAbsent">Отсутствие</label></div>
+                                <div class="form-check"><input class="form-check-input" type="checkbox" id="notifOnError" checked><label class="form-check-label" for="notifOnError">Ошибка системы</label></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Оформление -->
+                    <div class="tab-pane fade" id="tab-appearance">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-palette-fill me-2"></i>Тема оформления</div>
+                            <div class="card-body">
+                                <button class="btn btn-primary" type="button" onclick="toggleTheme()">
+                                    <i class="bi bi-moon-stars me-1"></i>Переключить светлая/тёмная
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Резервное копирование -->
+                    <div class="tab-pane fade" id="tab-backup">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-shield-check me-2"></i>Резервное копирование</div>
+                            <div class="card-body">
+                                <p class="text-muted" id="backupLastInfo">Загрузка...</p>
+                                <div class="d-flex gap-2 mb-3">
+                                    <button class="btn btn-outline-primary" id="btnBackupDownload"><i class="bi bi-download me-1"></i>Скачать бэкап базы (JSON)</button>
+                                    <button class="btn btn-outline-warning" id="btnBackupRestore"><i class="bi bi-upload me-1"></i>Восстановить из бэкапа</button>
+                                    <input type="file" class="d-none" id="backupRestoreInput" accept=".json">
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="autoBackup" checked>
+                                    <label class="form-check-label" for="autoBackup">Автоматический бэкап (ежедневно в 03:00)</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Пользователи -->
+                    <div class="tab-pane fade" id="tab-users">
+                        <div class="card mb-4">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span><i class="bi bi-people-fill me-2"></i>Администраторы</span>
+                                <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addUserModal"><i class="bi bi-plus-lg me-1"></i>Добавить</button>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-hover mb-0">
+                                    <thead class="table-light">
+                                        <tr><th>Админ</th><th>Email</th><th>Роль</th><th>Действия</th></tr>
+                                    </thead>
+                                    <tbody id="settingsUsersBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Логи -->
+                    <div class="tab-pane fade" id="tab-logs">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-journal-text me-2"></i>Реальный аудит и логи системы</div>
+                            <div class="card-body">
+                                <pre class="bg-dark text-light p-3 rounded mb-0" id="systemLogsPre" style="max-height: 400px; overflow-y: auto; font-size: 0.85rem;">Загрузка...</pre>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- О системе -->
+                    <div class="tab-pane fade" id="tab-about">
+                        <div class="card mb-4">
+                            <div class="card-header"><i class="bi bi-info-circle-fill me-2"></i>О системе</div>
+                            <div class="card-body">
+                                <table class="table mb-0">
+                                    <tr><td class="text-muted" style="width: 30%;">Версия</td><td><strong id="aboutVersion">3.0.0</strong></td></tr>
+                                    <tr><td class="text-muted">Хранилище</td><td id="aboutDb">SQLITE</td></tr>
+                                    <tr><td class="text-muted">Стек</td><td>Flask · face_recognizer v3.0 · OpenCV · DeepFace · Bootstrap 5.3</td></tr>
+                                    <tr><td class="text-muted">Всего записей посещений</td><td id="aboutAttendanceCount">0</td></tr>
+                                    <tr><td class="text-muted">Людей в базе</td><td id="aboutPeopleCount">0</td></tr>
+                                    <tr><td class="text-muted">Средняя уверенность ML</td><td><strong class="text-success" id="aboutAvgAccuracy">—</strong></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-end mt-4">
+                    <button class="btn btn-primary" id="btnSaveSettings"><i class="bi bi-check-lg me-1"></i>Сохранить настройки</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Модалка добавления админа -->
+    <div class="modal fade" id="addUserModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Новый пользователь панели</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="addUserForm">
+                        <div class="mb-3"><label class="form-label">Имя</label><input type="text" class="form-control" id="newUserFirst" required></div>
+                        <div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" id="newUserEmail" required></div>
+                        <div class="mb-3"><label class="form-label">Пароль (от 8 символов)</label><input type="password" class="form-control" id="newUserPassword" required></div>
+                        <div class="mb-3">
+                            <label class="form-label">Роль</label>
+                            <select class="form-select" id="newUserRole">
+                                <option value="operator">Оператор</option>
+                                <option value="admin">Администратор</option>
+                            </select>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                    <button type="button" class="btn btn-primary" id="btnCreateAdminUser">Создать</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/utils.js"></script>
+    <script src="js/notifications.js"></script>
+    <script src="js/theme.js"></script>
+    <script src="js/main.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/live-app.js"></script>
+</body>
+</html>

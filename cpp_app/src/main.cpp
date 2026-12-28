@@ -1648,7 +1648,7 @@ void render_page_system(Gdiplus::Graphics& g, AppState* st, float x, float y, fl
 
     draw_button(g, st, {c1.X + 18, c1.Y + 60, 142, 30}, L"Одна Wi-Fi сеть", "set_web_lan", 0, !is_public);
     draw_button(g, st, {c1.X + 166, c1.Y + 60, 140, 30}, L"Для всех (сеть)", "set_web_public", 0, is_public);
-    draw_button(g, st, {c1.X + 312, c1.Y + 60, 114, 30}, st->web_firewall_open ? L"Порт Wi-Fi ✓" : L"Порт Wi-Fi", "open_wifi_firewall", 0, st->web_firewall_open);
+    draw_button(g, st, {c1.X + 312, c1.Y + 60, 114, 30}, st->web_firewall_open ? L"Порт Wi-Fi " : L"Порт Wi-Fi", "open_wifi_firewall", 0, st->web_firewall_open);
     draw_button(g, st, {c1.X + c1.Width - 294, c1.Y + 60, 162, 30}, st->web_running ? L"Выключить сайт" : L"Включить сайт", "web_toggle", 0, !st->web_running, st->web_running);
     draw_button(g, st, {c1.X + c1.Width - 124, c1.Y + 60, 106, 30}, L"Бэкап БД", "backup_db", 0, true);
     cy += 110;

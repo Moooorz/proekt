@@ -1,16 +1,20 @@
 <!DOCTYPE html>
-<html lang="ru" data-bs-theme="light">
+<html lang="ru" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Вход — FaceAccess (Веб-портал)</title>
+    <title>Вход — Cerberus (Веб-портал)</title>
     <meta name="theme-color" content="#2563eb">
+    <link rel="icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css" rel="stylesheet">
     <link href="css/style.css" rel="stylesheet">
     <link href="css/dark-theme.css" rel="stylesheet">
     <link href="css/animations.css" rel="stylesheet">
+    <link rel="apple-touch-icon" href="favicon.png">
+    <link href="css/matrix.css" rel="stylesheet">
+    <script src="js/matrix.js" defer></script>
 </head>
 <body class="login-page" data-page="login">
     <button
@@ -26,9 +30,7 @@
 
     <div class="login-card card shadow-lg p-4">
         <div class="text-center mb-3">
-            <div class="logo-badge mx-auto mb-3" style="width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; background: var(--brand); color: #fff; font-size: 1.7rem;">
-                <i class="bi bi-shield-lock-fill"></i>
-            </div>
+            <img class="brand-logo brand-logo-lg d-block mx-auto mb-3" src="favicon.png" alt="Cerberus">
             <h2 class="h4 mb-1 fw-bold" id="authTitle">FaceAccess v5.0</h2>
             <p class="text-muted small mb-0" id="authSubtitle">Веб-портал сотрудников (Data Plane · RBAC)</p>
         </div>

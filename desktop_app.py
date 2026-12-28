@@ -182,6 +182,10 @@ class FaceAccessDesktopApp:
 
         # Создаём главное окно
         self.root = tk.Tk()
+        try:
+            self.root.iconbitmap(str(Path(__file__).resolve().parent / "cpp_app" / "assets" / "faceaccess.ico"))
+        except Exception:
+            pass
         self.root.title("FaceAccess Desktop — Живой пульт распознавания (без сайта и БД)")
         self.root.geometry("1220x740")
         self.root.minsize(1020, 640)
@@ -256,7 +260,7 @@ class FaceAccessDesktopApp:
 
         self.btn_start = tk.Button(
             cam_bar,
-            text="▶ Запустить камеру",
+            text="Запустить камеру",
             command=self.start_camera,
             bg="#2563eb",
             fg="#ffffff",
@@ -272,7 +276,7 @@ class FaceAccessDesktopApp:
 
         self.btn_stop = tk.Button(
             cam_bar,
-            text="⏹ Остановить",
+            text="Остановить",
             command=self.stop_camera,
             state=tk.DISABLED,
             bg="#e2e8f0",
@@ -303,7 +307,7 @@ class FaceAccessDesktopApp:
         self.video_canvas.create_text(
             340,
             240,
-            text="Нажмите «▶ Запустить камеру»\nили добавьте человека из фото ниже",
+            text="Нажмите «Запустить камеру»\nили добавьте человека из фото ниже",
             fill="#94a3b8",
             font=("Segoe UI", 13),
             justify=tk.CENTER,
@@ -316,7 +320,7 @@ class FaceAccessDesktopApp:
 
         tk.Button(
             bottom_bar,
-            text="➕ Запомнить лицо с камеры",
+            text="Запомнить лицо с камеры",
             command=self.add_person_from_camera,
             bg="#16a34a",
             fg="#ffffff",
@@ -329,7 +333,7 @@ class FaceAccessDesktopApp:
 
         tk.Button(
             bottom_bar,
-            text="📁 Добавить человека из фото",
+            text="Добавить человека из фото",
             command=self.add_person_from_file,
             bg="#0ea5e9",
             fg="#ffffff",
@@ -359,7 +363,7 @@ class FaceAccessDesktopApp:
 
         # Вкладка 1: Живой лог событий
         tab_log = tk.Frame(self.notebook, bg="#ffffff", padx=8, pady=8)
-        self.notebook.add(tab_log, text="📋 События (Live)")
+        self.notebook.add(tab_log, text="События (Live)")
 
         cols = ("time", "name", "status", "conf", "emo")
         self.log_tree = ttk.Treeview(tab_log, columns=cols, show="headings", height=18)
@@ -379,7 +383,7 @@ class FaceAccessDesktopApp:
         log_btns.pack(fill=tk.X)
         tk.Button(
             log_btns,
-            text="📊 Показать путь к Excel CSV",
+            text="Показать путь к Excel CSV",
             command=self._show_csv_path,
             bg="#f1f5f9",
             relief=tk.GROOVE,
@@ -399,7 +403,7 @@ class FaceAccessDesktopApp:
 
         # Вкладка 2: База людей (faces_db.json)
         tab_people = tk.Frame(self.notebook, bg="#ffffff", padx=8, pady=8)
-        self.notebook.add(tab_people, text="👥 База людей")
+        self.notebook.add(tab_people, text="База людей")
 
         self.people_tree = ttk.Treeview(tab_people, columns=("name", "refs"), show="headings", height=18)
         self.people_tree.heading("name", text="ФИО в базе ML")
@@ -412,7 +416,7 @@ class FaceAccessDesktopApp:
         p_btns.pack(fill=tk.X)
         tk.Button(
             p_btns,
-            text="➕ Из файла",
+            text="Из файла",
             command=self.add_person_from_file,
             bg="#2563eb",
             fg="#ffffff",
@@ -422,7 +426,7 @@ class FaceAccessDesktopApp:
         ).pack(side=tk.LEFT, padx=(0, 6))
         tk.Button(
             p_btns,
-            text="🗑 Удалить выбранного",
+            text="Удалить выбранного",
             command=self.delete_selected_person,
             bg="#dc2626",
             fg="#ffffff",
@@ -433,7 +437,7 @@ class FaceAccessDesktopApp:
 
         # Вкладка 3: Статистика и настройки
         tab_stats = tk.Frame(self.notebook, bg="#ffffff", padx=12, pady=12)
-        self.notebook.add(tab_stats, text="⚙️ Статистика")
+        self.notebook.add(tab_stats, text="Статистика")
 
         self.lbl_stat_db = tk.Label(tab_stats, text="Людей в базе: 0", bg="#ffffff", font=("Segoe UI", 11, "bold"), anchor="w")
         self.lbl_stat_db.pack(fill=tk.X, pady=3)
@@ -643,10 +647,10 @@ class FaceAccessDesktopApp:
                 self._came_today.add(ev["name"])
                 if row[2] == "Опоздал":
                     self._late_today.add(ev["name"])
-                self.lbl_last_detect.config(text=f"✅ {ev['name']} ({row[3]})", fg="#15803d")
+                self.lbl_last_detect.config(text=f"{ev['name']} ({row[3]})", fg="#15803d")
             else:
                 self._unknown_count += 1
-                self.lbl_last_detect.config(text="⚠️ Неизвестное лицо", fg="#dc2626")
+                self.lbl_last_detect.config(text="Неизвестное лицо", fg="#dc2626")
 
             append_attendance_csv(
                 self.csv_path,
@@ -678,14 +682,14 @@ class FaceAccessDesktopApp:
         warn = res.get("doppelganger_warning")
         msg = f"Человек «{name.strip()}» добавлен! Всего фото-эталонов: {res.get('reference_count', 1)}."
         if warn:
-            msg += f"\n⚠️ Внимание: очень похож на {warn}."
+            msg += f"\nВнимание: очень похож на {warn}."
         self.messagebox.showinfo("Готово", msg)
 
     def add_person_from_camera(self) -> None:
         with self._frame_lock:
             frame = self._latest_frame.copy() if self._latest_frame is not None else None
         if frame is None:
-            self.messagebox.showinfo("Камера выключена", "Сначала нажмите «▶ Запустить камеру», чтобы сделать снимок лица.")
+            self.messagebox.showinfo("Камера выключена", "Сначала нажмите «Запустить камеру», чтобы сделать снимок лица.")
             return
         self._enroll_frame(frame)
 

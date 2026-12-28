@@ -121,7 +121,7 @@
     // Приоритет: параметр ?theme=dark|light от C++ приложения -> localStorage -> light
     const urlTheme = new URLSearchParams(window.location.search).get("theme");
     const saved = urlTheme || localStorage.getItem("fa-theme") || localStorage.getItem("theme") || "light";
-    applyTheme(saved, false);
+    applyTheme("dark", false);
 
     window.toggleTheme = function () {
       const cur = document.documentElement.getAttribute("data-bs-theme") === "dark" ? "dark" : "light";

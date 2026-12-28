@@ -63,8 +63,8 @@
       const header = document.createElement("div");
       header.className = "sidebar-header";
       header.innerHTML =
-        '<div class="sidebar-brand-icon"><i class="bi bi-shield-check"></i></div>' +
-        '<div><div class="fw-bold text-white lh-sm">FaceAccess</div>' +
+        '<img class="brand-logo" src="favicon.png" alt="Cerberus">' +
+        '<div><div class="fw-bold text-white lh-sm">Cerberus</div>' +
         '<div class="small text-secondary" style="font-size:0.72rem;">Веб-портал · Data Plane</div></div>';
       sidebar.appendChild(header);
 
@@ -135,7 +135,7 @@
 
       const titleEl = document.createElement("h1");
       titleEl.className = "h5 mb-0 fw-semibold";
-      titleEl.textContent = PAGE_TITLES[currentPage] || "FaceAccess";
+      titleEl.textContent = PAGE_TITLES[currentPage] || "Cerberus";
       left.appendChild(titleEl);
       topbar.appendChild(left);
 

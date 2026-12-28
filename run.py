@@ -50,22 +50,22 @@ def main() -> None:
     app = create_app(config=cfg)
 
     if not args.no_warmup:
-        print("⏳ Прогреваем нейросеть face_recognizer...")
+        print("Прогреваем нейросеть face_recognizer...")
         try:
             ml = app.extensions["faceaccess_ml"]
             warm = ml.warmup()
-            print(f"✅ Нейросеть прогрета за {warm.get('warmup_ms', 0)} мс")
+            print(f"Нейросеть прогрета за {warm.get('warmup_ms', 0)} мс")
         except Exception as exc:
-            print(f"⚠️ Прогрев пропущен ({exc}) — нейросеть загрузится при первом кадре.")
+            print(f"Прогрев пропущен ({exc}) — нейросеть загрузится при первом кадре.")
 
     host = args.host or cfg.host
     port = args.port or cfg.port
 
     print("\n" + "=" * 64)
-    print(f"🚀 FaceAccess запущен! Откройте в браузере: http://{host}:{port}/")
-    print(f"📁 Папка фронтенда: {cfg.frontend_dir} ({'найдена' if cfg.frontend_dir.exists() else 'НЕ НАЙДЕНА!'})")
-    print(f"🗄️  База данных:     {cfg.db_backend.upper()} ({cfg.sqlite_path})")
-    print(f"🔐 Шифрование лиц:  {'AES-256-GCM (включено)' if cfg.use_aes_encryption else 'JSON (задайте FACECORE_AES_KEY в .env для 152-ФЗ)'}")
+    print(f"FaceAccess запущен! Откройте в браузере: http://{host}:{port}/")
+    print(f"Папка фронтенда: {cfg.frontend_dir} ({'найдена' if cfg.frontend_dir.exists() else 'НЕ НАЙДЕНА!'})")
+    print(f"База данных:     {cfg.db_backend.upper()} ({cfg.sqlite_path})")
+    print(f"Шифрование лиц:  {'AES-256-GCM (включено)' if cfg.use_aes_encryption else 'JSON (задайте FACECORE_AES_KEY в .env для 152-ФЗ)'}")
     print("=" * 64 + "\n")
 
     app.run(host=host, port=port, debug=cfg.debug)

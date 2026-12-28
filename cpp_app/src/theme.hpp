@@ -78,20 +78,20 @@ inline ThemePalette get_theme_palette(ThemeMode mode) {
     if (mode == ThemeMode::Dark) {
         return ThemePalette{
             ThemeMode::Dark,
-            {17, 19, 24},     // window_bg      (#111318)
-            {20, 22, 28},     // titlebar_bg    (#14161c)
-            {26, 28, 35},     // sidebar_bg     (#1a1c23)
-            {25, 28, 36},     // card_bg        (#191c24)
-            {34, 38, 49},     // card_hover     (#222631)
-            {28, 35, 52},     // card_selected  (#1c2334)
-            {42, 47, 60},     // border         (#2a2f3c)
-            {82, 132, 238},   // border_active  (#5284ee)
-            {242, 245, 250},  // text_primary   (#f2f5fa)
-            {138, 146, 166},  // text_muted     (#8a92a6)
-            {156, 158, 254},  // brand_badge    (#9c9efe - как бейдж IN)
-            {20, 22, 32},     // brand_text     (#141620)
-            {72, 126, 240},   // accent         (#487ef0)
-            {96, 146, 248},   // accent_hover   (#6092f8)
+            {1, 4, 13},     // window_bg
+            {2, 8, 24},     // titlebar_bg
+            {3, 10, 30},     // sidebar_bg
+            {5, 16, 42},     // card_bg
+            {9, 28, 68},     // card_hover
+            {10, 40, 96},     // card_selected
+            {20, 52, 104},     // border
+            {47, 155, 255},   // border_active
+            {213, 233, 255},  // text_primary
+            {127, 156, 196},  // text_muted
+            {47, 155, 255},  // brand_badge
+            {1, 4, 13},     // brand_text
+            {11, 86, 201},   // accent
+            {20, 112, 238},   // accent_hover
             {255, 255, 255},  // accent_text
             {116, 198, 92},   // tag_green      (#74c65c)
             {94, 156, 246},   // tag_blue       (#5e9cf6)
@@ -99,8 +99,8 @@ inline ThemePalette get_theme_palette(ThemeMode mode) {
             {52, 211, 153},   // success        (#34d399)
             {245, 191, 66},   // warning        (#f5bf42)
             {239, 98, 98},    // danger         (#ef6262)
-            {13, 15, 20},     // log_bg         (#0d0f14)
-            {206, 214, 230},  // log_text       (#ced6e6)
+            {1, 3, 10},     // log_bg
+            {159, 202, 255},  // log_text
             true,
         };
     }

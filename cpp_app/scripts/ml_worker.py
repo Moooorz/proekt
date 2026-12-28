@@ -18,6 +18,9 @@ Control Plane Orchestrator & ML Worker v5.0 (`cpp_app/scripts/ml_worker.py`).
 
 from __future__ import annotations
 
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "2")  # до импорта numpy/cv2/onnxruntime
+
 import csv
 import datetime as dt
 import importlib
@@ -65,6 +68,7 @@ from modules.recognition import (
     PresenceTracker,
     compute_enrollment_descriptors,
     compute_face_descriptor,
+    liveness_check,
     make_portrait_crop,
     match_against_people,
     read_bgr_unicode,
@@ -445,6 +449,11 @@ class DesktopStore:
                         )
                     except Exception:
                         pass
+                elif status == "Спуфинг":
+                    try:
+                        self.shared_db.add_notification("warning", "Спуфинг на камере", f"Подозрение на подмену лица ({camera_id}, {t_now}).")
+                    except Exception:
+                        pass
                 elif status == "Неизвестный":
                     try:
                         self.shared_db.add_notification(
@@ -603,6 +612,7 @@ class CameraEngine:
         self.last_face_box: Optional[Tuple[int, int, int, int]] = None
         self.frame_lock = threading.Lock()
         self.ping_pong = 0
+        self.publish_desktop_frames = True
         self._last_web_pub = 0.0
         LIVE_BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -641,8 +651,8 @@ class CameraEngine:
         latency_ms: int,
     ) -> None:
         now_ts = time.time()
-        # Высокий FPS (~28 FPS) и оригинальное HD-разрешение (1280x720, JPEG 92) без мыльного даунскейла!
-        if now_ts - self._last_web_pub < 0.035:
+        # Веб-кадр не чаще 10 FPS — меньше CPU на JPEG.
+        if now_ts - self._last_web_pub < 0.1:
             return
         self._last_web_pub = now_ts
         cv2_mod = _rec_det.cv2
@@ -734,6 +744,28 @@ class CameraEngine:
         cv2_mod.putText(img, safe_txt, (x + 8, max(20, y - 8)), cv2_mod.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2_mod.LINE_AA)
         return img
 
+    def _draw_spoof_label(self, img: Any, text: str, x: int, y: int) -> Any:
+        """Красная подпись с кириллицей (cv2.putText её не умеет)."""
+        try:
+            import numpy as np
+            from PIL import Image, ImageDraw, ImageFont
+
+            pil = Image.fromarray(img[:, :, ::-1].copy())
+            font = None
+            for name in ("arial.ttf", "DejaVuSans.ttf"):
+                try:
+                    font = ImageFont.truetype(name, 22)
+                    break
+                except OSError:
+                    pass
+            if font is None:
+                raise OSError("no font")
+            ImageDraw.Draw(pil).text((x, max(0, y - 28)), text, font=font, fill=(255, 0, 0))
+            return np.ascontiguousarray(np.array(pil)[:, :, ::-1])
+        except Exception:
+            _rec_det.cv2.putText(img, "SPOOF", (x, max(20, y - 8)), 0, 0.8, (0, 0, 255), 2)
+            return img
+
     def _detect_and_recognize(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
         cv2_mod = _rec_det.cv2
         t0 = time.perf_counter()
@@ -754,6 +786,23 @@ class CameraEngine:
         for (x, y, w, h) in process_boxes:
             crop = frame[y : y + h, x : x + w]
             portrait = make_portrait_crop(frame, (x, y, w, h))
+            live = liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
+            if live.get("spoof_by_size") or not live.get("alive", True):
+                color = (0, 0, 255)
+                label = "Спуфинг"
+                matched_action = "Спуфинг"
+                box_thick = max(2, int(round(drawn.shape[1] / 420.0)))
+                cv2_mod.rectangle(drawn, (int(x), int(y)), (int(x + w), int(y + h)), color, box_thick)
+                drawn = self._draw_spoof_label(drawn, label, int(x), int(y))
+                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
+                    entry = self.store.add_journal_entry(
+                        name="Подозрение на подмену", group="Безопасность", status="Спуфинг",
+                        confidence_pct=0, latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                        camera_id=self.camera_label, snapshot_bgr=portrait,
+                    )
+                    emit({"event": "journal_added", "entry": entry,
+                          "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
+                continue
             desc = compute_face_descriptor(crop)
             desc_flip = compute_face_descriptor(cv2_mod.flip(crop, 1)) if _rec_det.CV2_OK else None
 
@@ -850,40 +899,66 @@ class CameraEngine:
             emit({"event": "camera_error", "message": f"Не удалось открыть камеру #{self.camera_index}. Проверьте подключение."})
             return
 
-        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 480)
         actual_w = int(cap.get(cv2_mod.CAP_PROP_FRAME_WIDTH) or 640)
         actual_h = int(cap.get(cv2_mod.CAP_PROP_FRAME_HEIGHT) or 480)
         emit({"event": "camera_started", "camera_index": self.camera_index})
         emit_log(f"[Камера] {self.camera_label} запущена ({actual_w}x{actual_h}, порог {self.threshold_pct}%).")
 
         last_emit = 0.0
+        frame_interval = 0.1  # 10 FPS
         while self.running:
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                time.sleep(0.03)
-                continue
-            now_ts = time.time()
-            if now_ts - last_emit < 0.033:
-                continue
-            last_emit = now_ts
+            loop_started = time.perf_counter()
+            try:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    time.sleep(0.05)
+                    continue
+                now_ts = time.time()
+                if now_ts - last_emit < frame_interval:
+                    time.sleep(max(0.0, frame_interval - (now_ts - last_emit)))
+                    continue
+                last_emit = now_ts
 
-            drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
-            self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
-            self.ping_pong ^= 1
-            bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
-            if write_bgr_to_bmp(drawn, bmp_path):
-                emit(
-                    {
-                        "event": "frame",
-                        "path": str(bmp_path),
-                        "faces": faces_n,
-                        "matched_name": matched_name,
-                        "matched_action": matched_action,
-                        "confidence_pct": conf,
-                        "latency_ms": latency_ms,
-                    }
-                )
+                drawn, faces_n, matched_name, matched_action, conf, latency_ms = self._detect_and_recognize(frame, force_log=False)
+                if self.publish_desktop_frames:
+                    self._publish_web_frame(drawn, faces_n, matched_name, matched_action, conf, latency_ms)
+                    self.ping_pong ^= 1
+                    bmp_path = FRAME_DIR / f"frame_{self.ping_pong}.bmp"
+                    if write_bgr_to_bmp(drawn, bmp_path):
+                        emit(
+                            {
+                                "event": "frame",
+                                "path": str(bmp_path),
+                                "faces": faces_n,
+                                "matched_name": matched_name,
+                                "matched_action": matched_action,
+                                "confidence_pct": conf,
+                                "latency_ms": latency_ms,
+                                "camera_index": self.camera_index,
+                            }
+                        )
+                else:
+                    emit(
+                        {
+                            "event": "frame",
+                            "faces": faces_n,
+                            "matched_name": matched_name,
+                            "matched_action": matched_action,
+                            "confidence_pct": conf,
+                            "latency_ms": latency_ms,
+                            "camera_index": self.camera_index,
+                            "camera_label": self.camera_label,
+                        }
+                    )
+            except Exception as exc:
+                emit_log(f"[Камера] Ошибка цикла: {exc}")
+                time.sleep(0.1)
+            leftover = frame_interval - (time.perf_counter() - loop_started)
+            if leftover > 0:
+                time.sleep(leftover)
+            time.sleep(0.012)
 
         cap.release()
         self._clear_web_state()
@@ -1170,6 +1245,7 @@ def main() -> None:
     detector = FaceDetectorHelper()
     store = DesktopStore(detector, shared_db)
     camera = CameraEngine(store, detector)
+    _extra_cameras: Dict[int, CameraEngine] = {}
 
     def send_status() -> None:
         web_st = web_ctrl.status()
@@ -1665,11 +1741,44 @@ def main() -> None:
             cams = cam_registry.list_cameras()
             matched_cam = next((c for c in cams if str(c.get("source")) == str(cam_idx)), None)
             lbl = f"{matched_cam['name']} · {matched_cam['zone']}" if matched_cam else f"Камера #{cam_idx}"
+            camera.publish_desktop_frames = True
             camera.start(camera_index=cam_idx, threshold_pct=thr, label=lbl)
+            send_status()
+
+        elif cmd == "scan_cameras":
+            from modules.cameras.manager import discover_cameras
+
+            thr = int(req.get("threshold_pct", camera.threshold_pct or 68))
+            max_index = int(req.get("max_index", 10))
+            camera.stop()  # занятую камеру DirectShow повторно не откроет
+            for extra in list(_extra_cameras.values()):
+                extra.stop()
+            _extra_cameras.clear()
+            found = discover_cameras(max_index)
+            if not found:
+                emit({"event": "toast", "kind": "warning", "message": "Локальные камеры не найдены (0..%s)." % max_index})
+                emit({"event": "cameras_scan", "indices": []})
+            else:
+                primary = found[0]
+                camera.publish_desktop_frames = True
+                camera.start(camera_index=primary, threshold_pct=thr, label=f"Камера #{primary}")
+                for extra in list(_extra_cameras.values()):
+                    extra.stop()
+                _extra_cameras.clear()
+                for idx in found[1:]:
+                    eng = CameraEngine(store, detector)
+                    eng.publish_desktop_frames = False
+                    eng.start(camera_index=idx, threshold_pct=thr, label=f"Камера #{idx}")
+                    _extra_cameras[idx] = eng
+                emit({"event": "cameras_scan", "indices": found, "primary": primary})
+                emit({"event": "toast", "kind": "success", "message": f"Камеры в отдельных потоках: {found}"})
             send_status()
 
         elif cmd == "stop_camera":
             camera.stop()
+            for extra in list(_extra_cameras.values()):
+                extra.stop()
+            _extra_cameras.clear()
             send_status()
 
         elif cmd == "snap_recognize":

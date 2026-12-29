@@ -1,5 +1,5 @@
 """
-Автотесты FaceAccess v5.0 (`tests/test_backend_api.py`).
+Автотесты Cerberus v5.0 (`tests/test_backend_api.py`).
 ========================================================
 
 Проверяют ВСЮ двухуровневую архитектуру (Control Plane + Data Plane + RBAC + модули):
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -49,7 +50,7 @@ from modules.database import (
     CloudDBConfig,
     create_local_backup,
     list_local_backups,
-    test_cloud_connection,
+    test_cloud_connection as check_cloud_connection,
 )
 from modules.monitoring import collect_system_health
 from modules.recognition import PresenceTracker
@@ -61,6 +62,35 @@ from modules.secrets_vault import SecretsVault
 # ---------------------------------------------------------------------------
 
 
+def _grant(db, name, label, perms, pages, landing, self_scoped=False):
+    db.upsert_role(name, label, "", landing, pages, perms, self_scoped)
+
+
+def _demo_roles(db):
+    _grant(db, "staff", "Персонал", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "profile"], "index.html", True)
+    _grant(db, "employee", "Сотрудник", ["dashboard:self", "attendance:read_self", "profile:self"], ["dashboard", "attendance", "profile"], "index.html", True)
+    _grant(db, "security", "Охранник", ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout", "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"], ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False)
+    _grant(db, "manager", "Начальник", ["dashboard:read", "schedule:read", "schedule:write", "analytics:read", "reports:read", "reports:generate", "attendance:read_all", "attendance:export", "people:read", "notifications:read", "profile:self", "roles:manage"], ["dashboard", "schedule", "analytics", "reports", "notifications", "profile"], "index.html", False)
+
+
+def test_fresh_database_seeds_editable_starter_roles_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "fresh.db"
+    db = Database(db_path)
+    roles = {role["name"]: role for role in db.list_roles()}
+
+    assert {"manager", "security", "employee", "staff"} <= set(roles)
+    assert "roles:manage" in roles["manager"]["permissions"]
+    assert "camera:view" in roles["security"]["permissions"]
+    assert "attendance:read_all" in roles["security"]["permissions"]
+    assert "attendance:read_self" in roles["employee"]["permissions"]
+    assert "attendance:read_self" in roles["staff"]["permissions"]
+
+    # Starter roles are ordinary DB records: deleting one is respected after restart.
+    assert db.delete_role("staff") is True
+    reopened = Database(db_path)
+    assert "staff" not in {role["name"] for role in reopened.list_roles()}
+
+
 def test_scrypt_password_hashing_and_verification() -> None:
     pw_hash = hash_password("SuperSecret123!")
     assert pw_hash.startswith("scrypt$")
@@ -70,6 +100,7 @@ def test_scrypt_password_hashing_and_verification() -> None:
 
 def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
     db = Database(tmp_path / "test.db")
+    _demo_roles(db)
     assert db.has_any_user() is False
 
     # Сотрудник подаёт заявку через веб-портал (Data Plane) -> статус pending
@@ -88,7 +119,7 @@ def test_db_users_pending_approval_and_rbac_roles(tmp_path: Path) -> None:
     auth_pending = db.authenticate_user("anna@factory.ru", "StrongPass123!")
     assert auth_pending is not None and auth_pending["account_status"] == "pending"
 
-    # Админ в локальной консоли FaceAccess.exe подтверждает аккаунт с ролью staff
+    # Админ в локальной консоли Cerberus.exe подтверждает аккаунт с ролью staff
     approved = db.approve_user(req["id"], role="staff")
     assert approved is not None
     assert approved["account_status"] == "approved"
@@ -108,6 +139,12 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
     db = Database(tmp_path / "test.db")
     person = db.upsert_person("Константин", "Петров", group_name="Цех №1", email="k@factory.ru")
     assert person["full_name"] == "Константин Петров"
+    # Фиксируем ожидаемое время для тестовой группы, не полагаясь на шаблон категории.
+    employee_days = {
+        key: {**day, "start": "08:30"}
+        for key, day in db.get_schedule_for_group("Сотрудники")["days"].items()
+    }
+    db.upsert_schedule("Цех №1", employee_days, category="employee", configured=True)
 
     early = db.record_attendance(
         "Константин Петров",
@@ -149,16 +186,18 @@ def test_db_people_attendance_personal_summary_and_cameras(tmp_path: Path) -> No
 
 
 def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
-    # 1. RBAC матрица
-    assert can_perform_action("manager", "analytics:read") is True
-    assert can_perform_action("manager", "camera:view") is False
-    assert can_perform_action("security", "camera:view") is True
-    assert can_perform_action("security", "reports:generate") is False
-    assert is_self_scoped_role("employee") is True
-    assert is_self_scoped_role("staff") is True
-    assert is_self_scoped_role("security") is False
-    assert default_landing_page("staff") == "index.html"
-    assert default_landing_page("security") == "camera.html"
+    db = Database(tmp_path / "rbac.db")
+    _demo_roles(db)
+    by_name = {r["name"]: r for r in db.list_roles()}
+    assert "analytics:read" in by_name["manager"]["permissions"]
+    assert "camera:view" not in by_name["manager"]["permissions"]
+    assert "camera:view" in by_name["security"]["permissions"]
+    assert "reports:generate" not in by_name["security"]["permissions"]
+    assert by_name["employee"]["self_scoped"] is True
+    assert by_name["staff"]["self_scoped"] is True
+    assert by_name["security"]["self_scoped"] is False
+    assert by_name["staff"]["landing"] == "index.html"
+    assert by_name["security"]["landing"] == "camera.html"
 
     # 2. PresenceTracker (1 раз зашёл -> 2 раз ушёл)
     assert PresenceTracker.next_state(False) == (True, "Зашёл")
@@ -174,13 +213,13 @@ def test_modules_rbac_vault_backup_presence_and_health(tmp_path: Path) -> None:
     assert st2["FACECORE_HMAC_KEY"].startswith("••••••••")
 
     # 4. Облачная БД (SQLite по умолчанию + проверка незаполненного Yandex YDB)
-    sqlite_res = test_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
+    sqlite_res = check_cloud_connection(CloudDBConfig(backend="sqlite", sqlite_path=tmp_path / "local.db"))
     assert sqlite_res["ok"] is True
-    ydb_res = test_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
+    ydb_res = check_cloud_connection(CloudDBConfig(backend="yandex_ydb", sqlite_path=tmp_path / "local.db"))
     assert ydb_res["ok"] is False
 
     # 5. Бэкап и мониторинг здоровья
-    db_file = tmp_path / "faceaccess.db"
+    db_file = tmp_path / "cerberus.db"
     db_file.write_bytes(b"SQLite-test")
     bkp = create_local_backup(tmp_path / "backups", db_file, {"people": [], "attendance": []})
     assert Path(bkp["json_path"]).exists()
@@ -282,10 +321,10 @@ def _make_test_app(tmp_path: Path):
     front = tmp_path / "frontend"
     (front / "css").mkdir(parents=True)
     (front / "js").mkdir(parents=True)
-    (front / "index.html").write_text("<html>FaceAccess</html>", encoding="utf-8")
+    (front / "index.html").write_text("<html>Cerberus</html>", encoding="utf-8")
     (front / "css" / "style.css").write_text("body { margin: 0; }", encoding="utf-8")
     (front / "js" / "main.js").write_text("console.log('ok');", encoding="utf-8")
-    (front / "manifest.json").write_text('{"name":"FaceAccess"}', encoding="utf-8")
+    (front / "manifest.json").write_text('{"name":"Cerberus"}', encoding="utf-8")
 
     cfg = BackendConfig(
         project_root=tmp_path,
@@ -307,7 +346,7 @@ def _make_test_app(tmp_path: Path):
         mysql_port=3306,
         mysql_user="",
         mysql_password="",
-        mysql_database="faceaccess",
+        mysql_database="cerberus",
         faces_db_path=tmp_path / "faces.json",
         use_aes_encryption=False,
         work_start_hour=8,
@@ -322,6 +361,7 @@ def _make_test_app(tmp_path: Path):
         onnx_model_path="",
     )
     db = Database(cfg.sqlite_path)
+    _demo_roles(db)
     app = create_app(config=cfg, db=db, ml=_StubMLService(db))
     return app, db
 
@@ -341,7 +381,7 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     assert client.get("/api/system/architecture").status_code == 200
     assert client.get("/api/dashboard").status_code == 401
 
-    # 2. Заявка на доступ через сайт -> логин блокируется до одобрения в FaceAccess.exe
+    # 2. Заявка на доступ через сайт -> логин блокируется до одобрения в Cerberus.exe
     r_req = client.post(
         "/api/auth/request-access",
         json={
@@ -370,9 +410,10 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     mgr = db.create_user("Пётр", "Начальник", "boss@factory.ru", "BossPass123!", role="manager", account_status="approved")
     sec = db.create_user("Сергей", "Охранник", "guard@factory.ru", "GuardPass123!", role="security", account_status="approved")
 
-    staff_tok = client.post("/api/auth/login", json={"email": "olga@factory.ru", "password": "StaffPassword123!"}).get_json()["token"]
-    mgr_tok = client.post("/api/auth/login", json={"email": mgr["email"], "password": "BossPass123!"}).get_json()["token"]
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
+    # Для проверки нескольких RBAC-ролей используем отдельные Bearer-сессии.
+    staff_tok = db.create_session(pending_uid)
+    mgr_tok = db.create_session(mgr["id"])
+    sec_tok = db.create_session(sec["id"])
 
     staff_h = {"Authorization": f"Bearer {staff_tok}"}
     mgr_h = {"Authorization": f"Bearer {mgr_tok}"}
@@ -384,7 +425,9 @@ def test_flask_v5_static_rbac_and_control_plane_isolation(tmp_path: Path) -> Non
     assert my_att.get_json()["summary"]["today_status"] in ("Вовремя", "Опоздал(а)")
     own_rows = client.get("/api/attendance?search=Иван", headers=staff_h).get_json()["items"]
     assert all(r["name"] == "Ольга Уборщица" for r in own_rows)
-    assert client.get("/api/dashboard", headers=staff_h).status_code == 403
+    # dashboard:self даёт доступ только к персональной версии дашборда.
+    staff_dashboard = client.get("/api/dashboard", headers=staff_h)
+    assert staff_dashboard.status_code == 200
     assert client.get("/api/analytics", headers=staff_h).status_code == 403
     assert client.get("/api/cameras/grid", headers=staff_h).status_code == 403
     assert client.get("/api/people", headers=staff_h).status_code == 403
@@ -448,12 +491,12 @@ def test_no_unregistered_login_blocked_kickout_and_wifi_lan_guard(tmp_path: Path
     db.approve_user(req["id"], role="employee")
     login_res = client.post("/api/auth/login", json={"email": "max@company.ru", "password": "StrongPass123!"})
     assert login_res.status_code == 200
-    tok = login_res.get_json()["token"]
+    tok = db.create_session(req["id"])
     headers = {"Authorization": f"Bearer {tok}"}
 
     assert client.get("/api/auth/me", headers=headers).status_code == 200
 
-    # Админ нажимает «Блок» в FaceAccess.exe
+    # Админ нажимает «Блок» в Cerberus.exe
     db.block_user(req["id"])
 
     # При обновлении страницы /api/auth/me сразу отдаёт 401 + code=account_blocked
@@ -598,15 +641,15 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     app, db = _make_test_app(tmp_path)
     client = app.test_client()
 
-    # Добавляем камеру в общую БД (как делает FaceAccess.exe через CameraRegistry)
+    # Добавляем камеру в общую БД (как делает Cerberus.exe через CameraRegistry)
     db.add_camera("КПП Северный", zone="Северная проходная", source="0")
     db.record_attendance("Анна Смирнова", camera_id="КПП Северный", confidence=0.93, work_start_hour=8, work_start_minute=30)
 
     sec = db.create_user("Олег", "Охранник", "sec_cam@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_cam@factory.ru", "EmpPass123!", role="employee", account_status="approved")
 
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
@@ -616,7 +659,7 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
     assert client.get("/api/camera/live-state", headers=emp_h).status_code == 403
     assert client.post("/api/camera/server-start", json={}, headers=emp_h).status_code == 403
 
-    # Имитируем активный поток от FaceAccess.exe в desktop_data/live_bridge
+    # Имитируем активный поток от Cerberus.exe в desktop_data/live_bridge
     bridge_dir = (Path(__file__).resolve().parent.parent / "desktop_data" / "live_bridge").resolve()
     bridge_dir.mkdir(parents=True, exist_ok=True)
     frame_file = bridge_dir / "live_web.jpg"
@@ -656,13 +699,13 @@ def test_camera_sync_from_desktop_app_to_web_portal_and_rbac(tmp_path: Path) -> 
         assert fr_res.mimetype == "image/jpeg"
         assert fr_res.data == fake_jpg
 
-        # Нажатие «Запустить» на сайте при активной камере FaceAccess.exe подключается к её потоку
+        # Нажатие «Запустить» на сайте при активной камере Cerberus.exe подключается к её потоку
         start_res = client.post("/api/camera/server-start", json={"camera_id": "1"}, headers=sec_h)
         assert start_res.status_code == 200
         assert start_res.get_json()["active"] is True
         assert start_res.get_json()["source"] == "desktop_app"
 
-        # /api/camera/log подтягивает распознавания из общей БД FaceAccess.exe
+        # /api/camera/log подтягивает распознавания из общей БД Cerberus.exe
         log_res = client.get("/api/camera/log", headers=sec_h)
         assert log_res.status_code == 200
         assert any(ev["name"] == "Анна Смирнова" for ev in log_res.get_json()["events"])
@@ -687,12 +730,12 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
 
     sec = db.create_user("Олег", "Охранник", "sec_sync@factory.ru", "GuardPass123!", role="security", account_status="approved")
     emp = db.create_user("Игорь", "Сотрудник", "emp_sync@factory.ru", "EmpPass123!", role="employee", account_status="approved")
-    sec_tok = client.post("/api/auth/login", json={"email": sec["email"], "password": "GuardPass123!"}).get_json()["token"]
-    emp_tok = client.post("/api/auth/login", json={"email": emp["email"], "password": "EmpPass123!"}).get_json()["token"]
+    sec_tok = db.create_session(sec["id"])
+    emp_tok = db.create_session(emp["id"])
     sec_h = {"Authorization": f"Bearer {sec_tok}"}
     emp_h = {"Authorization": f"Bearer {emp_tok}"}
 
-    # 1. Имитируем HD-кадр от FaceAccess.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
+    # 1. Имитируем HD-кадр от Cerberus.exe и проверяем ETag / 304 Not Modified (высокий FPS без лишнего трафика)
     bridge_dir = desktop_dir / "live_bridge"
     bridge_dir.mkdir(parents=True, exist_ok=True)
     fake_jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -725,7 +768,7 @@ def test_high_fps_etag_web_photo_sync_and_clean_db_labels(tmp_path: Path, monkey
     assert r2.status_code == 304
     assert r2.data == b""
 
-    # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для FaceAccess.exe
+    # 2. Снимок с веб-сайта (`POST /api/camera/server-snap`) сохраняет JPEG и кладёт событие в web_inbox для Cerberus.exe
     snap_res = client.post("/api/camera/server-snap", json={"camera_id": "Главный вход HD", "manual": True}, headers=sec_h)
     assert snap_res.status_code == 200
     snap_body = snap_res.get_json()
@@ -769,7 +812,7 @@ def test_retention_settings_file_default_7_and_custom_31_days(tmp_path: Path) ->
     db.record_attendance("Иван Петров", camera_id="cam-1", event_dt=datetime(2026, 5, 31, 9, 0))
     db.record_attendance("Иван Петров", camera_id="cam-1", event_dt=datetime(2026, 6, 13, 9, 0))
 
-    settings_file = tmp_path / "faceaccess_settings.json"
+    settings_file = tmp_path / "cerberus_settings.json"
     ensure_retention_settings_file(settings_file)
     default_cfg = load_retention_settings(settings_file)
     assert default_cfg.auto_cleanup_enabled is True
@@ -803,3 +846,298 @@ def test_retention_settings_file_default_7_and_custom_31_days(tmp_path: Path) ->
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# 3. Усиленная безопасность сессий: хеширование, миграция, cookie, CSRF, HTTPS
+# ---------------------------------------------------------------------------
+
+
+def test_session_tokens_are_hashed_at_rest_and_password_change_revokes_other_sessions(tmp_path: Path) -> None:
+    db = Database(tmp_path / "session-security.db")
+    user = db.create_user(
+        "Мария", "Соколова", "session-security@example.test",
+        "InitialPass123!", role="manager", account_status="approved",
+    )
+    current_token = db.create_session(user["id"])
+    other_token = db.create_session(user["id"])
+
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = {row[0] for row in conn.execute("SELECT token FROM sessions WHERE user_id = ?", (user["id"],))}
+    assert current_token not in stored
+    assert other_token not in stored
+    assert all(len(value) == 64 for value in stored)
+
+    assert db.change_user_password(
+        user["id"], "InitialPass123!", "UpdatedPass123!", current_token=current_token,
+    ) is True
+    assert db.authenticate_user(user["email"], "UpdatedPass123!") is not None
+    assert db.authenticate_user(user["email"], "InitialPass123!") is None
+    assert db.get_user_by_token(current_token) is not None
+    assert db.get_user_by_token(other_token) is None
+
+
+def test_existing_plaintext_session_tokens_are_migrated_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-sessions.db"
+    raw_token = "legacy-session-token-that-must-not-remain-in-the-database"
+    now = datetime.now().astimezone().isoformat()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                first_name TEXT NOT NULL, last_name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE, phone TEXT DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'employee',
+                account_status TEXT NOT NULL DEFAULT 'approved',
+                requested_role TEXT NOT NULL DEFAULT 'employee',
+                linked_person_name TEXT DEFAULT '',
+                password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE sessions (
+                token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                revoked_reason TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO users
+            (id, first_name, last_name, email, phone, role, account_status,
+             requested_role, linked_person_name, password_hash, created_at)
+            VALUES (1, 'Тест', 'Пользователь', 'legacy@example.test', '', 'manager',
+                    'approved', 'manager', '', ?, ?)""",
+            (hash_password("LegacyPass123!"), now),
+        )
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, 1, ?, '2099-01-01T00:00:00+00:00', '')",
+            (raw_token, now),
+        )
+
+    db = Database(db_path)
+    assert db.get_user_by_token(raw_token)["email"] == "legacy@example.test"
+    with sqlite3.connect(db_path) as conn:
+        stored = conn.execute("SELECT token FROM sessions").fetchone()[0]
+        migration_count = conn.execute(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 'session_tokens_sha256_v1'"
+        ).fetchone()[0]
+    assert stored != raw_token
+    assert len(stored) == 64
+    assert migration_count == 1
+
+    # Повторный запуск Database не хеширует отпечаток повторно.
+    Database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT token FROM sessions").fetchone()[0] == stored
+
+
+def test_browser_login_uses_httponly_cookie_csrf_guard_and_logout(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Анна", "Тестова", "cookie@example.test",
+        "CookiePass123!", role="manager", account_status="approved",
+    )
+    other_token = db.create_session(user["id"])
+    client = app.test_client()
+    origin = "http://127.0.0.1:5000"
+    base = {"base_url": origin}
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CookiePass123!", "remember": True},
+        **base,
+    )
+    assert login.status_code == 200
+    assert "token" not in login.get_json()
+    set_cookie = login.headers.get("Set-Cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=Strict" in set_cookie
+    assert "Max-Age=1209600" in set_cookie
+
+    cookie_token = client.get_cookie("cerberus_session", domain="127.0.0.1")
+    assert cookie_token is not None
+    with sqlite3.connect(db.sqlite_path) as conn:
+        stored = conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ?", (user["id"],)
+        ).fetchall()
+    assert all(row[0] != cookie_token.value for row in stored)
+
+    me = client.get("/api/auth/me", **base)
+    assert me.status_code == 200
+    assert me.get_json()["user"]["email"] == user["email"]
+
+    csrf = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        **base,
+    )
+    assert csrf.status_code == 403
+    assert csrf.get_json()["code"] == "csrf_rejected"
+
+    changed = client.post(
+        "/api/auth/change-password",
+        json={"old_password": "CookiePass123!", "new_password": "ChangedPass123!"},
+        headers={"Origin": origin},
+        **base,
+    )
+    assert changed.status_code == 200
+    assert db.get_user_by_token(other_token) is None
+    assert client.get("/api/auth/me", **base).status_code == 200
+
+    logout = client.post("/api/auth/logout", headers={"Origin": origin}, **base)
+    assert logout.status_code == 200
+    assert "Max-Age=0" in logout.headers.get("Set-Cookie", "")
+    assert client.get("/api/auth/me", **base).status_code == 401
+
+
+def test_https_enforcement_and_security_headers(tmp_path: Path, monkeypatch: Any) -> None:
+    pytest.importorskip("flask")
+    monkeypatch.setenv("CERBERUS_REQUIRE_HTTPS", "1")
+    app, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    insecure = client.get("/api/health", base_url="http://127.0.0.1:5000")
+    assert insecure.status_code == 426
+    assert insecure.get_json()["code"] == "https_required"
+
+    secure = client.get("/api/health", base_url="https://127.0.0.1:5000")
+    assert secure.status_code == 200
+    assert secure.headers.get("Strict-Transport-Security")
+    assert secure.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert secure.headers.get("X-Content-Type-Options") == "nosniff"
+
+
+
+def test_login_rate_limit_blocks_repeated_bad_passwords(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    user = db.create_user(
+        "Дмитрий", "Проверка", "ratelimit@example.test",
+        "CorrectPass123!", role="manager", account_status="approved",
+    )
+    client = app.test_client()
+    for _ in range(8):
+        failed = client.post(
+            "/api/auth/login",
+            json={"email": user["email"], "password": "WrongPass123!"},
+            base_url="http://127.0.0.1:5000",
+        )
+        assert failed.status_code == 401
+
+    limited = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert limited.status_code == 429
+    assert limited.get_json()["code"] == "rate_limited"
+    assert limited.headers["Retry-After"] == "900"
+
+    db.clear_login_failures(user["email"], "127.0.0.1", include_ip=True)
+    success = client.post(
+        "/api/auth/login",
+        json={"email": user["email"], "password": "CorrectPass123!"},
+        base_url="http://127.0.0.1:5000",
+    )
+    assert success.status_code == 200
+    assert "token" not in success.get_json()
+
+
+
+# ---------------------------------------------------------------------------
+# 4. Regression tests: dynamic permission scopes must override role metadata
+# ---------------------------------------------------------------------------
+
+
+def test_dynamic_rbac_enforces_data_scope_from_permissions_not_role_flags(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.record_attendance("Alice Example", event_dt=datetime(2026, 1, 5, 8, 15))
+    db.record_attendance("Bob Example", event_dt=datetime(2026, 1, 5, 8, 45))
+
+    # self_scoped=False не должен расширять read_self до доступа ко всему журналу.
+    db.upsert_role(
+        "self_reader", "Личный просмотр", pages=["dashboard", "attendance", "profile"],
+        permissions=["dashboard:self", "attendance:read_self", "attendance:export", "profile:self"],
+        self_scoped=False,
+    )
+    alice = db.create_user(
+        "Alice", "Example", "alice@example.test", "AlicePass123!",
+        role="self_reader", account_status="approved", linked_person_name="Alice Example",
+    )
+    alice_headers = {"Authorization": "Bearer " + db.create_session(alice["id"])}
+    client = app.test_client()
+
+    journal = client.get("/api/attendance", headers=alice_headers)
+    assert journal.status_code == 200
+    assert {row["name"] for row in journal.get_json()["items"]} == {"Alice Example"}
+    assert journal.get_json()["self_scoped"] is True
+
+    dashboard = client.get("/api/dashboard", headers=alice_headers)
+    assert dashboard.status_code == 200
+    assert dashboard.get_json()["mode"] == "self"
+
+    exported = client.get("/api/attendance/export", headers=alice_headers)
+    assert exported.status_code == 200
+    export_text = exported.get_data(as_text=True)
+    assert "Alice Example" in export_text
+    assert "Bob Example" not in export_text
+
+    # self_scoped=True не должен урезать роль с явным attendance:read_all.
+    db.upsert_role(
+        "org_reader", "Общий просмотр", pages=["dashboard", "attendance"],
+        permissions=["dashboard:read", "attendance:read_all", "attendance:export"],
+        self_scoped=True,
+    )
+    manager = db.create_user(
+        "Carol", "Manager", "carol@example.test", "CarolPass123!",
+        role="org_reader", account_status="approved",
+    )
+    manager_headers = {"Authorization": "Bearer " + db.create_session(manager["id"])}
+    all_rows = client.get("/api/attendance", headers=manager_headers)
+    assert all_rows.status_code == 200
+    assert {row["name"] for row in all_rows.get_json()["items"]} == {"Alice Example", "Bob Example"}
+    assert all_rows.get_json()["self_scoped"] is False
+    org_dashboard = client.get("/api/dashboard", headers=manager_headers)
+    assert org_dashboard.status_code == 200
+    assert org_dashboard.get_json()["mode"] == "organization"
+
+    # Наличие входа само по себе не даёт доступ к посещаемости.
+    db.upsert_role("profile_only", "Только профиль", pages=["profile"], permissions=["profile:self"])
+    profile_user = db.create_user(
+        "Dave", "User", "dave@example.test", "DavePass123!",
+        role="profile_only", account_status="approved",
+    )
+    profile_headers = {"Authorization": "Bearer " + db.create_session(profile_user["id"])}
+    assert client.get("/api/attendance", headers=profile_headers).status_code == 403
+    assert client.get("/api/my-attendance", headers=profile_headers).status_code == 403
+    assert client.get("/api/dashboard", headers=profile_headers).status_code == 403
+    assert client.get("/api/settings", headers=profile_headers).status_code == 403
+    pwa = client.get("/api/pwa/sync", headers=profile_headers)
+    assert pwa.status_code == 403
+    assert pwa.get_json()["control_plane_only"] is True
+
+
+def test_public_access_request_cannot_choose_another_person_attendance_identity(tmp_path: Path) -> None:
+    pytest.importorskip("flask")
+    app, db = _make_test_app(tmp_path)
+    db.upsert_role(
+        "employee", "Сотрудник", pages=["dashboard", "attendance"],
+        permissions=["dashboard:self", "attendance:read_self"], self_scoped=True,
+    )
+    client = app.test_client()
+    response = client.post(
+        "/api/auth/request-access",
+        json={
+            "first_name": "Новый",
+            "last_name": "Сотрудник",
+            "email": "new-employee@example.test",
+            "password": "NewEmployee123!",
+            "requested_role": "employee",
+            "linked_person_name": "Director Secret",
+        },
+    )
+    assert response.status_code == 201
+    user = next(u for u in db.list_users() if u["email"] == "new-employee@example.test")
+    assert user["linked_person_name"] == "Новый Сотрудник"

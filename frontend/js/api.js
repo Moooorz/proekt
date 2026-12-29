@@ -3,7 +3,7 @@
  * =========================================================================
  * Поддерживает:
  * - Авторизацию Bearer и кэширование роли RBAC (`manager`, `security`, `employee`, `staff`)
- * - Подачу заявки на доступ (`requestAccess`) для подтверждения в локальном FaceAccess.exe
+ * - Подачу заявки на доступ (`requestAccess`) для подтверждения в локальном Cerberus.exe
  * - Персональную сводку опозданий (`getMyAttendance`) для сотрудников и персонала
  * - Безопасное скачивание отчётов и обработку 401/403 (Control Plane Only)
  */
@@ -12,11 +12,17 @@
   "use strict";
 
   const API_BASE = (global.FACEACCESS_API_BASE || "").replace(/\/$/, "");
-  const TOKEN_KEY = "faceaccess_session_token";
+  const TOKEN_KEY = "cerberus_session_token";
   const USER_OBJ_KEY = "fa-user-obj";
 
+  // Сессионный токен хранится только в HttpOnly cookie. Удаляем токены,
+  // оставшиеся в Web Storage после обновления со старой версии клиента.
   function getToken() {
-    return global.sessionStorage.getItem(TOKEN_KEY) || global.localStorage.getItem(TOKEN_KEY) || "";
+    try {
+      global.sessionStorage.removeItem(TOKEN_KEY);
+      global.localStorage.removeItem(TOKEN_KEY);
+    } catch (_) {}
+    return "";
   }
 
   function getCachedUser() {
@@ -34,10 +40,12 @@
       global.sessionStorage.setItem(USER_OBJ_KEY, str);
       if (remember) {
         global.localStorage.setItem(USER_OBJ_KEY, str);
+      } else {
+        global.localStorage.removeItem(USER_OBJ_KEY);
       }
       if (user.email) global.localStorage.setItem("fa-user", user.email);
-      if (global.FaceAccessNav && typeof global.FaceAccessNav.render === "function") {
-        global.FaceAccessNav.render(user);
+      if (global.CerberusNav && typeof global.CerberusNav.render === "function") {
+        global.CerberusNav.render(user);
       }
     } else {
       global.sessionStorage.removeItem(USER_OBJ_KEY);
@@ -45,27 +53,21 @@
     }
   }
 
-  function setToken(token, remember, userObj) {
-    if (token) {
-      global.sessionStorage.setItem(TOKEN_KEY, token);
-      if (remember) {
-        global.localStorage.setItem(TOKEN_KEY, token);
-      } else {
-        global.localStorage.removeItem(TOKEN_KEY);
-      }
-      global.localStorage.setItem("fa-auth", "true");
-      if (userObj && typeof userObj === "object") {
-        setCachedUser(userObj, remember);
-      } else if (typeof userObj === "string" && userObj) {
-        global.localStorage.setItem("fa-user", userObj);
-      }
-    } else {
+  function setToken(_token, remember, userObj) {
+    try {
       global.sessionStorage.removeItem(TOKEN_KEY);
       global.localStorage.removeItem(TOKEN_KEY);
-      global.localStorage.removeItem("fa-auth");
-      global.localStorage.removeItem("fa-user");
-      setCachedUser(null, false);
+    } catch (_) {}
+    if (userObj && typeof userObj === "object") {
+      global.localStorage.setItem("fa-auth", "true");
+      global.localStorage.setItem("fa-remember", remember ? "true" : "false");
+      setCachedUser(userObj, Boolean(remember));
+      return;
     }
+    global.localStorage.removeItem("fa-auth");
+    global.localStorage.removeItem("fa-user");
+    global.localStorage.removeItem("fa-remember");
+    setCachedUser(null, false);
   }
 
   function escapeHtml(value) {
@@ -105,11 +107,8 @@
   }
 
   async function apiRequest(path, options) {
-    const opts = Object.assign({ method: "GET", headers: {} }, options || {});
-    const token = getToken();
-    if (token) {
-      opts.headers["Authorization"] = "Bearer " + token;
-    }
+    const opts = Object.assign({ method: "GET", headers: {}, credentials: "same-origin" }, options || {});
+    // Браузер автоматически прикладывает HttpOnly cookie; JS не читает токен.
     if (opts.body && !(opts.body instanceof FormData) && !opts.headers["Content-Type"]) {
       opts.headers["Content-Type"] = "application/json";
     }
@@ -142,9 +141,8 @@
   }
 
   async function downloadFile(path, fallbackFilename) {
-    const token = getToken();
     const res = await fetch(API_BASE + path, {
-      headers: token ? { Authorization: "Bearer " + token } : {},
+      credentials: "same-origin",
     });
     if (res.status === 401) {
       const data = await res.json().catch(() => ({}));
@@ -167,9 +165,8 @@
   }
 
   async function openPrintableReport(path) {
-    const token = getToken();
     const res = await fetch(API_BASE + path, {
-      headers: token ? { Authorization: "Bearer " + token } : {},
+      credentials: "same-origin",
     });
     if (!res.ok) throw new Error("Не удалось сформировать печатный отчёт");
     const htmlText = await res.text();
@@ -177,14 +174,14 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "faceaccess_report.html";
+    a.download = "cerberus_report.html";
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
   }
 
-  const FaceAccessAPI = {
+  const CerberusAPI = {
     getToken,
     setToken,
     getCachedUser,
@@ -210,7 +207,7 @@
         method: "POST",
         body: JSON.stringify({ email, password, remember: Boolean(remember) }),
       });
-      setToken(data.token, Boolean(remember), data.user);
+      setToken("", Boolean(remember), data.user);
       return data;
     },
 
@@ -226,7 +223,7 @@
     me: async () => {
       const data = await apiRequest("/api/auth/me");
       if (data && data.user) {
-        setCachedUser(data.user, Boolean(global.localStorage.getItem(TOKEN_KEY)));
+        setCachedUser(data.user, global.localStorage.getItem("fa-remember") === "true");
       }
       return data;
     },
@@ -360,7 +357,13 @@
     // --- 8. Справочная информация ---
     getSettings: () => apiRequest("/api/settings"),
     getSystemAbout: () => apiRequest("/api/system/about"),
+    listPermissions: () => apiRequest("/api/permissions"),
+    listRoles: () => apiRequest("/api/roles"),
+    saveRole: (payload) =>
+      apiRequest("/api/roles", { method: "POST", body: JSON.stringify(payload) }),
+    deleteRole: (name) =>
+      apiRequest("/api/roles/" + encodeURIComponent(name), { method: "DELETE" }),
   };
 
-  global.FaceAccessAPI = FaceAccessAPI;
+  global.CerberusAPI = CerberusAPI;
 })(window);

@@ -3,7 +3,7 @@
 Control Plane Orchestrator & ML Worker v5.0 (`cpp_app/scripts/ml_worker.py`).
 =============================================================================
 
-Запускается локально из нативного C++17 приложения `FaceAccess.exe` (Control Plane)
+Запускается локально из нативного C++17 приложения `Cerberus.exe` (Control Plane)
 и общается с ним через JSON-строки (stdin -> stdout) — никогда не торчит в интернет!
 
 Интегрирует модульную структуру `modules/`:
@@ -17,9 +17,6 @@ Control Plane Orchestrator & ML Worker v5.0 (`cpp_app/scripts/ml_worker.py`).
 """
 
 from __future__ import annotations
-
-import os
-os.environ.setdefault("OMP_NUM_THREADS", "2")  # до импорта numpy/cv2/onnxruntime
 
 import csv
 import datetime as dt
@@ -43,6 +40,7 @@ for candidate in (REPO_ROOT, REPO_ROOT / "face_recognition_module", REPO_ROOT / 
         sys.path.insert(0, str(candidate))
 
 from backend.config import get_config, load_dotenv_file
+from backend.dependency_setup import ensure_required_ml_dependencies
 from backend.db import Database
 from modules.cameras import CameraRegistry
 from modules.database import (
@@ -68,7 +66,6 @@ from modules.recognition import (
     PresenceTracker,
     compute_enrollment_descriptors,
     compute_face_descriptor,
-    liveness_check,
     make_portrait_crop,
     match_against_people,
     read_bgr_unicode,
@@ -89,8 +86,8 @@ LIVE_BRIDGE_DIR = DATA_DIR / "live_bridge"
 LIVE_WEB_FRAME = LIVE_BRIDGE_DIR / "live_web.jpg"
 LIVE_WEB_META = LIVE_BRIDGE_DIR / "live_web_meta.json"
 WEB_INBOX_DIR = DATA_DIR / "web_inbox"
-STORE_FILE = DATA_DIR / "faceaccess_desktop.json"
-FRAME_DIR = Path(tempfile.gettempdir()) / "faceaccess_live"
+STORE_FILE = DATA_DIR / "cerberus_desktop.json"
+FRAME_DIR = Path(tempfile.gettempdir()) / "cerberus_live"
 
 CV2_OK = _rec_det.CV2_OK
 NP_OK = _rec_det.NP_OK
@@ -449,11 +446,6 @@ class DesktopStore:
                         )
                     except Exception:
                         pass
-                elif status == "Спуфинг":
-                    try:
-                        self.shared_db.add_notification("warning", "Спуфинг на камере", f"Подозрение на подмену лица ({camera_id}, {t_now}).")
-                    except Exception:
-                        pass
                 elif status == "Неизвестный":
                     try:
                         self.shared_db.add_notification(
@@ -744,28 +736,6 @@ class CameraEngine:
         cv2_mod.putText(img, safe_txt, (x + 8, max(20, y - 8)), cv2_mod.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2_mod.LINE_AA)
         return img
 
-    def _draw_spoof_label(self, img: Any, text: str, x: int, y: int) -> Any:
-        """Красная подпись с кириллицей (cv2.putText её не умеет)."""
-        try:
-            import numpy as np
-            from PIL import Image, ImageDraw, ImageFont
-
-            pil = Image.fromarray(img[:, :, ::-1].copy())
-            font = None
-            for name in ("arial.ttf", "DejaVuSans.ttf"):
-                try:
-                    font = ImageFont.truetype(name, 22)
-                    break
-                except OSError:
-                    pass
-            if font is None:
-                raise OSError("no font")
-            ImageDraw.Draw(pil).text((x, max(0, y - 28)), text, font=font, fill=(255, 0, 0))
-            return np.ascontiguousarray(np.array(pil)[:, :, ::-1])
-        except Exception:
-            _rec_det.cv2.putText(img, "SPOOF", (x, max(20, y - 8)), 0, 0.8, (0, 0, 255), 2)
-            return img
-
     def _detect_and_recognize(self, frame: Any, force_log: bool = False) -> Tuple[Any, int, str, str, int, int]:
         cv2_mod = _rec_det.cv2
         t0 = time.perf_counter()
@@ -786,22 +756,27 @@ class CameraEngine:
         for (x, y, w, h) in process_boxes:
             crop = frame[y : y + h, x : x + w]
             portrait = make_portrait_crop(frame, (x, y, w, h))
-            live = liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
+            live = _rec_det.liveness_check(frame, (int(x), int(y), int(w), int(h)), face_id=0, require_blink=False)
             if live.get("spoof_by_size") or not live.get("alive", True):
-                color = (0, 0, 255)
+                color = (40, 40, 255)
                 label = "Спуфинг"
                 matched_action = "Спуфинг"
+                matched_name = "Спуфинг"
+                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
+                    lat = max(1, int((time.perf_counter() - t0) * 1000))
+                    entry = self.store.add_journal_entry(
+                        name="Спуфинг",
+                        group="Безопасность",
+                        status="Спуфинг",
+                        confidence_pct=0,
+                        latency_ms=lat,
+                        camera_id=self.camera_label,
+                        snapshot_bgr=portrait,
+                    )
+                    emit({"event": "journal_added", "entry": entry, "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
                 box_thick = max(2, int(round(drawn.shape[1] / 420.0)))
                 cv2_mod.rectangle(drawn, (int(x), int(y)), (int(x + w), int(y + h)), color, box_thick)
-                drawn = self._draw_spoof_label(drawn, label, int(x), int(y))
-                if force_log or self.presence.should_record("__spoof__", is_unknown=True, force=False):
-                    entry = self.store.add_journal_entry(
-                        name="Подозрение на подмену", group="Безопасность", status="Спуфинг",
-                        confidence_pct=0, latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
-                        camera_id=self.camera_label, snapshot_bgr=portrait,
-                    )
-                    emit({"event": "journal_added", "entry": entry,
-                          "today_visits": self.store.today_visits_count(), "inside_count": self.store.inside_count()})
+                drawn = self._draw_label(drawn, label, int(x), int(y), color)
                 continue
             desc = compute_face_descriptor(crop)
             desc_flip = compute_face_descriptor(cv2_mod.flip(crop, 1)) if _rec_det.CV2_OK else None
@@ -899,8 +874,8 @@ class CameraEngine:
             emit({"event": "camera_error", "message": f"Не удалось открыть камеру #{self.camera_index}. Проверьте подключение."})
             return
 
-        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2_mod.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2_mod.CAP_PROP_FRAME_HEIGHT, 720)
         actual_w = int(cap.get(cv2_mod.CAP_PROP_FRAME_WIDTH) or 640)
         actual_h = int(cap.get(cv2_mod.CAP_PROP_FRAME_HEIGHT) or 480)
         emit({"event": "camera_started", "camera_index": self.camera_index})
@@ -958,7 +933,6 @@ class CameraEngine:
             leftover = frame_interval - (time.perf_counter() - loop_started)
             if leftover > 0:
                 time.sleep(leftover)
-            time.sleep(0.012)
 
         cap.release()
         self._clear_web_state()
@@ -1177,7 +1151,7 @@ def ingest_web_inbox_once(
 ) -> List[Dict[str, Any]]:
     """
     Принимает фото-снимки и события распознавания, созданные на веб-портале (Data Plane),
-    проверяет что путь фото строго внутри desktop_data/ и добавляет их в журнал FaceAccess.exe.
+    проверяет что путь фото строго внутри desktop_data/ и добавляет их в журнал Cerberus.exe.
     """
     added: List[Dict[str, Any]] = []
     if not inbox_dir.exists():
@@ -1235,6 +1209,14 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stdin, "reconfigure"):
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+
+    emit_log("Проверка обязательных ML-зависимостей DeepFace/TensorFlow...")
+    try:
+        ensure_required_ml_dependencies(log_callback=emit_log)
+    except Exception as exc:
+        emit_log(f"[Критическая ошибка] Не удалось подготовить ML-зависимости: {exc}")
+        emit({"event": "fatal", "message": "DeepFace/TensorFlow не установлены"})
+        return
 
     cfg = get_config()
     shared_db = Database(cfg.sqlite_path)
@@ -1303,7 +1285,7 @@ def main() -> None:
     )
     ingest_web_inbox_once(store)
 
-    # Автоудаление устаревших данных по настройкам из `faceaccess_settings.json` (по умолчанию 7 дней)
+    # Автоудаление устаревших данных по настройкам из `cerberus_settings.json` (по умолчанию 7 дней)
     retention_file = ensure_retention_settings_file(resolve_settings_path(REPO_ROOT))
     ret_cfg = load_retention_settings(retention_file)
     if ret_cfg.auto_cleanup_enabled:
@@ -1338,7 +1320,7 @@ def main() -> None:
     emit({"event": "journal_list", "items": store.public_journal()})
     send_control_plane_lists()
 
-    # Фоновый приём фото-снимков с веб-портала прямо в журнал FaceAccess.exe в реальном времени
+    # Фоновый приём фото-снимков с веб-портала прямо в журнал Cerberus.exe в реальном времени
     stop_inbox_watcher = threading.Event()
 
     def _watch_web_inbox() -> None:
@@ -1388,6 +1370,8 @@ def main() -> None:
 
         elif cmd == "list_accounts":
             emit({"event": "accounts_list", "items": shared_db.list_users()})
+        elif cmd == "list_roles":
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "list_cameras":
             emit({"event": "cameras_list", "items": cam_registry.list_cameras()})
@@ -1484,8 +1468,12 @@ def main() -> None:
         # --- 2. Подтверждение аккаунтов сайта и RBAC ---
         elif cmd == "approve_account":
             uid = int(req.get("id", 0))
-            role = str(req.get("role", "employee")).strip().lower()
-            updated = shared_db.approve_user(uid, role)
+            role = str(req.get("role", "")).strip().lower()
+            try:
+                updated = shared_db.approve_user(uid, role)
+            except ValueError as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+                updated = None
             if updated:
                 shared_db.log_admin_action(
                     "local-admin@control-plane",
@@ -1498,6 +1486,35 @@ def main() -> None:
             send_status()
             emit({"event": "accounts_list", "items": shared_db.list_users()})
             emit({"event": "audit_list", "items": shared_db.list_admin_actions(limit=100)})
+
+        elif cmd == "upsert_role":
+            try:
+                role = shared_db.upsert_role(
+                    name=str(req.get("name", "")),
+                    label=str(req.get("label", "")),
+                    description=str(req.get("description", "")),
+                    landing=str(req.get("landing", "index.html")),
+                    pages=req.get("pages") or [],
+                    permissions=req.get("permissions") or [],
+                    self_scoped=bool(req.get("self_scoped", False)),
+                )
+                shared_db.log_admin_action("local-admin@control-plane", f"Создал/изменил роль «{role['label']}»", "bi-shield-lock", "success")
+                emit({"event": "toast", "kind": "success", "message": f"Роль «{role['label']}» сохранена"})
+            except Exception as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
+            emit({"event": "accounts_list", "items": shared_db.list_users()})
+
+        elif cmd == "delete_role":
+            name = str(req.get("name", "")).strip().lower()
+            try:
+                if not shared_db.delete_role(name):
+                    raise ValueError("Роль не найдена")
+                shared_db.log_admin_action("local-admin@control-plane", f"Удалил роль «{name}»", "bi-trash", "warning")
+                emit({"event": "toast", "kind": "success", "message": f"Роль «{name}» удалена"})
+            except Exception as exc:
+                emit({"event": "toast", "kind": "error", "message": str(exc)})
+            emit({"event": "roles_list", "items": shared_db.list_roles(), "permissions": shared_db.list_permissions()})
 
         elif cmd == "block_account":
             uid = int(req.get("id", 0))
@@ -1746,15 +1763,11 @@ def main() -> None:
             send_status()
 
         elif cmd == "scan_cameras":
-            from modules.cameras.manager import discover_cameras
+            from modules.cameras.manager import probe_local_cameras
 
             thr = int(req.get("threshold_pct", camera.threshold_pct or 68))
-            max_index = int(req.get("max_index", 10))
-            camera.stop()  # занятую камеру DirectShow повторно не откроет
-            for extra in list(_extra_cameras.values()):
-                extra.stop()
-            _extra_cameras.clear()
-            found = discover_cameras(max_index)
+            max_index = int(req.get("max_index", 6))
+            found = probe_local_cameras(max_index)
             if not found:
                 emit({"event": "toast", "kind": "warning", "message": "Локальные камеры не найдены (0..%s)." % max_index})
                 emit({"event": "cameras_scan", "indices": []})

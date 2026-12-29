@@ -1,5 +1,5 @@
 /**
- * FaceAccess Control Plane v5.0 — Нативное C++17 приложение администратора (`cpp_app/src/main.cpp`).
+ * Cerberus Control Plane v5.0 — Нативное C++17 приложение администратора (`cpp_app/src/main.cpp`).
  * ===================================================================================================
  *
  * Архитектура v5.0 (Разделение плоскости управления и плоскости данных / Control Plane vs Data Plane):
@@ -56,7 +56,7 @@
 
 namespace {
 
-using namespace faceaccess;
+using namespace cerberus;
 
 constexpr UINT WM_APP_WORKER_EVENT = WM_APP + 10;
 constexpr UINT_PTR TIMER_TOAST_ID = 1;
@@ -247,6 +247,7 @@ struct AppState {
     std::vector<PersonItem> people;
     std::vector<JournalItem> journal;
     std::vector<AccountItem> accounts;
+    std::string roles_summary;
     std::vector<CameraItem> cameras;
     std::vector<AuditItem> audit;
     VaultInfo vault;
@@ -714,7 +715,7 @@ bool draw_bmp_in_rect(Gdiplus::Graphics& g, const std::vector<uint8_t>& bmp, con
     return true;
 }
 
-// --- Фирменный HiDPI-диалог ввода в стиле FaceAccess (Тёмная/Светлая тема + выбор key.json) ---
+// --- Фирменный HiDPI-диалог ввода в стиле Cerberus (Тёмная/Светлая тема + выбор key.json) ---
 
 constexpr int ID_DLG_BROWSE = 205;
 constexpr int ID_DLG_CLOSE = 206;
@@ -946,7 +947,7 @@ LRESULT CALLBACK form_dialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
                 g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-                // Фон карточки в фирменном стиле FaceAccess
+                // Фон карточки в фирменном стиле Cerberus
                 Gdiplus::SolidBrush bg(gp_color(data->pal.card_bg));
                 g.FillRectangle(&bg, 0.0f, 0.0f, fw, fh);
 
@@ -1098,7 +1099,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
         wc.hInstance = hInst;
         wc.hbrBackground = nullptr;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = L"FaceAccessFormDialogV5";
+        wc.lpszClassName = L"CerberusFormDialogV5";
         RegisterClassExW(&wc);
         registered = true;
     }
@@ -1114,7 +1115,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
     EnableWindow(parent, FALSE);
     HWND dlg = CreateWindowExW(
         WS_EX_TOOLWINDOW,
-        L"FaceAccessFormDialogV5",
+        L"CerberusFormDialogV5",
         data.title.c_str(),
         WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
         x,
@@ -1150,7 +1151,7 @@ bool prompt_form_dialog(HWND parent, FormDialogData& data) {
 bool prompt_person_details(HWND parent, const ThemePalette& pal, float dpi_scale, const std::wstring& title, std::string& out_name, std::string& out_group) {
     FormDialogData d;
     d.title = title;
-    d.subtitle = L"Карточка сотрудника в локальной базе FaceAccess";
+    d.subtitle = L"Карточка сотрудника в локальной базе Cerberus";
     d.label1 = L"Имя и фамилия:";
     d.label2 = L"Группа / Класс / Отдел:";
     d.val2 = L"10 класс";
@@ -1176,7 +1177,7 @@ void render_page_home(Gdiplus::Graphics& g, AppState* st, float x, float y, floa
     stroke_round_rect(g, shell, 16.0f, gp_color(st->pal.border), 1.0f);
 
     // Шапка карточки + 1-кнопочный рубильник Веб-сервера (Data Plane)
-    draw_text(g, L"FaceAccess Control Plane", {shell.X + 22, shell.Y + 14, 280, 24}, 17.0f, gp_color(st->pal.text_primary), true);
+    draw_text(g, L"Cerberus Control Plane", {shell.X + 22, shell.Y + 14, 280, 24}, 17.0f, gp_color(st->pal.text_primary), true);
     const std::wstring mode_lbl = (st->web_mode == "public") ? L"Для всех (сеть)" : L"Одна Wi-Fi сеть";
     const std::wstring sub = st->camera_running
                                  ? (L"Камера активна · " + std::to_wstring(st->live_latency_ms) + L" мс · Сайт (" + mode_lbl + L"): " + (st->web_running ? utf8_to_wide(st->web_url) : L"выкл"))
@@ -1517,12 +1518,15 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
     fill_round_rect(g, shell, 16.0f, gp_color(st->pal.card_bg));
     stroke_round_rect(g, shell, 16.0f, gp_color(st->pal.border), 1.0f);
 
-    draw_text(g, L"Подтверждение заявок и роли сотрудников", {shell.X + 22, shell.Y + 14, 420, 24}, 16.5f, gp_color(st->pal.text_primary), true);
-    draw_text(g, L"Новые сотрудники подают заявку на сайте, но доступ выдаётся ТОЛЬКО здесь.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
+    draw_text(g, L"Пользователи и конструктор динамических ролей", {shell.X + 22, shell.Y + 14, 520, 24}, 16.5f, gp_color(st->pal.text_primary), true);
+    draw_text(g, L"Создавайте роли, задавайте права и назначайте их пользователям без фиксированного списка.", {shell.X + 22, shell.Y + 38, shell.Width - 160, 18}, 12.0f, gp_color(st->pal.text_muted));
+    draw_text(g, utf8_to_wide("Роли: " + (st->roles_summary.empty() ? std::string("загрузка каталога...") : st->roles_summary)), {shell.X + 22, shell.Y + 56, shell.Width - 44, 18}, 10.5f, gp_color(st->pal.tag_blue));
+    draw_button(g, st, {shell.X + shell.Width - 390, shell.Y + 16, 132, 32}, L"+ Создать / изменить", "create_role", 0, true);
+    draw_button(g, st, {shell.X + shell.Width - 250, shell.Y + 16, 118, 32}, L"Удалить роль", "delete_role_prompt", 0, false, true);
     draw_button(g, st, {shell.X + shell.Width - 124, shell.Y + 16, 102, 32}, L"Обновить", "refresh_accounts", 0);
 
-    const float list_top = shell.Y + 68;
-    const float list_h = shell.Height - 82;
+    const float list_top = shell.Y + 84;
+    const float list_h = shell.Height - 98;
 
     if (st->accounts.empty()) {
         const Gdiplus::RectF empty_r{shell.X + 22, list_top + 12, shell.Width - 44, 120};
@@ -1555,14 +1559,11 @@ void render_page_accounts(Gdiplus::Graphics& g, AppState* st, float x, float y, 
                                       L"  ·  Запрошено: " + utf8_to_wide(u.requested_role.empty() ? u.role : u.requested_role);
             draw_text(g, meta, {row.X + 16, row.Y + 34, 340, 18}, 11.5f, gp_color(st->pal.tag_blue));
 
-            // Кнопки 1-клик назначения роли (Начальник / Охранник / Сотрудник / Персонал) + Блок / Удалить
+            // Роль выбирается администратором из динамического каталога (вводом её кода).
             const float by = row.Y + 48;
-            draw_button(g, st, {row.X + row.Width - 526, by, 92, 28}, L"Начальник", "approve_manager", u.id, !is_pending && u.role == "manager");
-            draw_button(g, st, {row.X + row.Width - 428, by, 86, 28}, L"Охранник", "approve_security", u.id, !is_pending && u.role == "security");
-            draw_button(g, st, {row.X + row.Width - 336, by, 92, 28}, L"Сотрудник", "approve_employee", u.id, !is_pending && u.role == "employee");
-            draw_button(g, st, {row.X + row.Width - 238, by, 84, 28}, L"Персонал", "approve_staff", u.id, !is_pending && u.role == "staff");
-            draw_button(g, st, {row.X + row.Width - 148, by, 64, 28}, L"Блок", "block_account", u.id);
-            draw_button(g, st, {row.X + row.Width - 78, by, 64, 28}, L"Удал.", "delete_account", u.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 238, by, 112, 28}, L"Назначить роль", "assign_role", u.id, false, true);
+            draw_button(g, st, {row.X + row.Width - 118, by, 54, 28}, L"Блок", "block_account", u.id);
+            draw_button(g, st, {row.X + row.Width - 58, by, 54, 28}, L"Удал.", "delete_account", u.id, false, true);
         }
         ry += row_h + 8;
     }
@@ -1648,7 +1649,7 @@ void render_page_system(Gdiplus::Graphics& g, AppState* st, float x, float y, fl
 
     draw_button(g, st, {c1.X + 18, c1.Y + 60, 142, 30}, L"Одна Wi-Fi сеть", "set_web_lan", 0, !is_public);
     draw_button(g, st, {c1.X + 166, c1.Y + 60, 140, 30}, L"Для всех (сеть)", "set_web_public", 0, is_public);
-    draw_button(g, st, {c1.X + 312, c1.Y + 60, 114, 30}, st->web_firewall_open ? L"Порт Wi-Fi " : L"Порт Wi-Fi", "open_wifi_firewall", 0, st->web_firewall_open);
+    draw_button(g, st, {c1.X + 312, c1.Y + 60, 114, 30}, st->web_firewall_open ? L"Порт Wi-Fi ✓" : L"Порт Wi-Fi", "open_wifi_firewall", 0, st->web_firewall_open);
     draw_button(g, st, {c1.X + c1.Width - 294, c1.Y + 60, 162, 30}, st->web_running ? L"Выключить сайт" : L"Включить сайт", "web_toggle", 0, !st->web_running, st->web_running);
     draw_button(g, st, {c1.X + c1.Width - 124, c1.Y + 60, 106, 30}, L"Бэкап БД", "backup_db", 0, true);
     cy += 110;
@@ -1679,7 +1680,7 @@ void render_page_system(Gdiplus::Graphics& g, AppState* st, float x, float y, fl
         db_sub_col = st->pal.tag_blue;
     } else {
         db_title = L"Хранилище базы данных (Локальная SQLite)";
-        db_sub = L"Активно: Локальная SQLite (backend/data/faceaccess.db — работает автономно без облака)";
+        db_sub = L"Активно: Локальная SQLite (backend/data/cerberus.db — работает автономно без облака)";
         db_sub_col = st->pal.tag_green;
     }
     draw_text(g, db_title, {c2.X + 18, c2.Y + 10, 560, 22}, 15.0f, gp_color(st->pal.text_primary), true);
@@ -1986,6 +1987,14 @@ void handle_worker_json(AppState* st, const std::string& json_line) {
             j.photo_path = json_get_string(obj, "photo_path");
             st->journal.push_back(std::move(j));
         }
+    } else if (ev == "roles_list") {
+        st->roles_summary.clear();
+        for (const auto& obj : json_get_object_array(json_line, "items")) {
+            const std::string name = json_get_string(obj, "name");
+            const std::string label = json_get_string(obj, "label", name);
+            if (!st->roles_summary.empty()) st->roles_summary += " · ";
+            st->roles_summary += name + " — " + label;
+        }
     } else if (ev == "accounts_list") {
         st->accounts.clear();
         int pending = 0;
@@ -2113,7 +2122,10 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
             st->bridge->send_command("{\"cmd\":\"list_journal\"}");
             st->bridge->send_command("{\"cmd\":\"list_audit\"}");
         }
-        if (st->page == PageId::Accounts) st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
+        if (st->page == PageId::Accounts) {
+            st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
+            st->bridge->send_command("{\"cmd\":\"list_roles\"}");
+        }
         if (st->page == PageId::Cameras) st->bridge->send_command("{\"cmd\":\"list_cameras\"}");
         if (st->page == PageId::System) {
             st->bridge->send_command("{\"cmd\":\"get_health\"}");
@@ -2137,14 +2149,82 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
         show_toast(st, "Данные Control Plane обновлены", "info");
     } else if (action == "refresh_accounts") {
         st->bridge->send_command("{\"cmd\":\"list_accounts\"}");
-    } else if (action == "approve_manager") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"manager\"}");
-    } else if (action == "approve_security") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"security\"}");
-    } else if (action == "approve_employee") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"employee\"}");
-    } else if (action == "approve_staff") {
-        st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) + ",\"role\":\"staff\"}");
+        st->bridge->send_command("{\"cmd\":\"list_roles\"}");
+    } else if (action == "create_role") {
+        FormDialogData d;
+        d.title = L"Создать или изменить роль";
+        d.subtitle = L"Новый код создаёт роль, существующий код обновляет её. Права: dashboard:read, dashboard:self, schedule:read/write, analytics:read, reports:read/generate, attendance:read_all, attendance:read_self, attendance:export, attendance:checkout, people:read, camera:view, camera:recognize, notifications:read, profile:self, roles:manage.";
+        d.label1 = L"Системный код роли:";
+        d.label2 = L"Отображаемое название:";
+        d.label3 = L"Права (через запятую):";
+        d.val1 = L"new_role";
+        d.val2 = L"Новая роль";
+        d.val3 = L"profile:self";
+        d.ok_text = L"Сохранить роль";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d)) {
+            const std::string name = wide_to_utf8(d.val1);
+            const std::string label = wide_to_utf8(d.val2);
+            const std::string raw = wide_to_utf8(d.val3);
+            std::vector<std::string> perms, pages;
+            std::string token;
+            for (char ch : raw + ",") {
+                if (ch == ',') {
+                    const auto first = token.find_first_not_of(" \t");
+                    const auto last = token.find_last_not_of(" \t");
+                    if (first != std::string::npos) {
+                        const std::string p = token.substr(first, last - first + 1);
+                        perms.push_back(p);
+                        const auto sep = p.find(':');
+                        if (sep != std::string::npos) {
+                            const std::string section = p.substr(0, sep);
+                            if (section == "dashboard" || section == "camera" || section == "attendance" ||
+                                section == "people" || section == "schedule" || section == "analytics" ||
+                                section == "reports" || section == "notifications" || section == "profile") {
+                                if (std::find(pages.begin(), pages.end(), section) == pages.end()) pages.push_back(section);
+                            }
+                        }
+                    }
+                    token.clear();
+                } else token.push_back(ch);
+            }
+            std::string perm_json = "[", page_json = "[";
+            for (size_t i = 0; i < perms.size(); ++i) { if (i) perm_json += ","; perm_json += "\"" + json_escape(perms[i]) + "\""; }
+            for (size_t i = 0; i < pages.size(); ++i) { if (i) page_json += ","; page_json += "\"" + json_escape(pages[i]) + "\""; }
+            perm_json += "]"; page_json += "]";
+            const bool self_scoped = std::find(perms.begin(), perms.end(), "attendance:read_self") != perms.end() &&
+                                     std::find(perms.begin(), perms.end(), "attendance:read_all") == perms.end();
+            st->bridge->send_command("{\"cmd\":\"upsert_role\",\"name\":\"" + json_escape(name) +
+                "\",\"label\":\"" + json_escape(label) + "\",\"description\":\"Настраиваемая роль\""
+                ",\"permissions\":" + perm_json + ",\"pages\":" + page_json +
+                ",\"self_scoped\":" + (self_scoped ? "true" : "false") + "}");
+        }
+    } else if (action == "delete_role_prompt") {
+        FormDialogData d;
+        d.title = L"Удалить роль";
+        d.subtitle = L"Удалить можно только роль, не назначенную пользователям.";
+        d.label1 = L"Код роли:";
+        d.label2 = L"Подтверждение (введите DELETE):";
+        d.val2 = L"";
+        d.label3 = L"";
+        d.ok_text = L"Удалить";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d) && wide_to_utf8(d.val2) == "DELETE")
+            st->bridge->send_command("{\"cmd\":\"delete_role\",\"name\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
+    } else if (action == "assign_role") {
+        FormDialogData d;
+        d.title = L"Назначить динамическую роль";
+        d.subtitle = utf8_to_wide("Доступные роли: " + st->roles_summary + ". Введите код нужной роли.");
+        d.label1 = L"Код роли:";
+        d.label2 = L"";
+        d.val1 = L"";
+        d.val2 = L"";
+        d.label3 = L"";
+        d.ok_text = L"Назначить";
+        d.dpi_scale = st->dpi_scale; d.pal = st->pal;
+        if (prompt_form_dialog(st->hwnd, d))
+            st->bridge->send_command("{\"cmd\":\"approve_account\",\"id\":" + std::to_string(payload) +
+                ",\"role\":\"" + json_escape(wide_to_utf8(d.val1)) + "\"}");
     } else if (action == "block_account") {
         st->bridge->send_command("{\"cmd\":\"block_account\",\"id\":" + std::to_string(payload) + "}");
     } else if (action == "delete_account") {
@@ -2189,7 +2269,7 @@ void handle_click_action(AppState* st, const std::string& action, int payload) {
     } else if (action == "open_wifi_firewall") {
         const int safe_port = std::clamp(st->web_port, 1, 65535);
         const std::wstring args =
-            L"advfirewall firewall add rule name=\"FaceAccess Web Portal TCP " + std::to_wstring(safe_port) +
+            L"advfirewall firewall add rule name=\"Cerberus Web Portal TCP " + std::to_wstring(safe_port) +
             L"\" dir=in action=allow protocol=TCP localport=" + std::to_wstring(safe_port) + L" profile=any";
         HINSTANCE res = ShellExecuteW(st->hwnd, L"runas", L"netsh.exe", args.c_str(), nullptr, SW_HIDE);
         if (reinterpret_cast<intptr_t>(res) > 32) {
@@ -2556,10 +2636,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     AppState state;
     state.dpi = query_window_dpi(nullptr);
     state.dpi_scale = compute_dpi_scale(state.dpi);
-    state.project_root = faceaccess::find_project_root(exe_dir);
-    state.ini_path = state.project_root / "faceaccess_app.ini";
-    state.cfg = faceaccess::load_app_config(state.ini_path);
-    state.bridge = std::make_unique<faceaccess::PythonBridge>(state.project_root);
+    state.project_root = cerberus::find_project_root(exe_dir);
+    state.ini_path = state.project_root / "cerberus_app.ini";
+    state.cfg = cerberus::load_app_config(state.ini_path);
+    state.bridge = std::make_unique<cerberus::PythonBridge>(state.project_root);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -2569,7 +2649,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
     wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(101));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"FaceAccessModernDesktopWindow";
+    wc.lpszClassName = L"CerberusModernDesktopWindow";
     RegisterClassExW(&wc);
 
     RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
@@ -2585,7 +2665,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"FaceAccess Control Plane v5.0",
+        L"Cerberus Control Plane v5.0",
         WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
         sx,
         sy,
@@ -2619,10 +2699,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
 // Кросс-платформенная сборка для Linux / macOS (консольный Control Plane клиент к ml_worker.py)
 int main(int argc, char** argv) {
-    using namespace faceaccess;
+    using namespace cerberus;
 
     const auto root = find_project_root(std::filesystem::current_path());
-    const auto ini_path = root / "faceaccess_app.ini";
+    const auto ini_path = root / "cerberus_app.ini";
     AppConfig cfg = load_app_config(ini_path);
 
     for (int i = 1; i < argc; ++i) {
@@ -2634,7 +2714,7 @@ int main(int argc, char** argv) {
     }
 
     PythonBridge bridge(root);
-    std::cout << "[FaceAccess Control Plane C++17 v5.0] Корень: " << root << " | Тема: " << theme_to_string(cfg.theme) << "\n";
+    std::cout << "[Cerberus Control Plane C++17 v5.0] Корень: " << root << " | Тема: " << theme_to_string(cfg.theme) << "\n";
     if (!bridge.start_worker([](const std::string& line) {
             const std::string ev = json_get_string(line, "event");
             if (ev == "log" || ev == "toast") {

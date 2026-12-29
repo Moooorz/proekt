@@ -1,10 +1,10 @@
 """
-Единый слой работы с базой данных FaceAccess v5.0 (`backend/db.py`).
+Единый слой работы с базой данных Cerberus v5.0 (`backend/db.py`).
 ====================================================================
 
-Общая база для Control Plane (локальное приложение `FaceAccess.exe`) и Data Plane (веб-портал):
+Общая база для Control Plane (локальное приложение `Cerberus.exe`) и Data Plane (веб-портал):
 1. `users`         — учётные записи веб-портала с RBAC-ролями (`manager`, `security`, `employee`, `staff`)
-                     и статусом подтверждения (`pending` -> подтверждается локально в `FaceAccess.exe`).
+                     и статусом подтверждения (`pending` -> подтверждается локально в `Cerberus.exe`).
 2. `sessions`      — токены веб-сессий.
 3. `people`        — база сотрудников/посетителей (с флагами присутствия `is_inside`, `last_action`).
 4. `attendance`    — журнал проходов (`Присутствует` / `Опоздал` / `Вышел` / `Зашёл` / `Ушёл`).
@@ -41,11 +41,6 @@ if str(_ROOT) not in sys.path:
 
 from modules.access_control import (
     AccountStatus,
-    ROLE_DEFINITIONS,
-    default_landing_page,
-    get_allowed_pages,
-    get_role_label,
-    get_role_permissions,
     normalize_role,
 )
 from modules.database.schedules import (
@@ -90,6 +85,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return hmac.compare_digest(actual, expected)
     except Exception:
         return False
+
+
+def hash_session_token(token: str) -> str:
+    """SHA-256-отпечаток криптографически случайного токена сессии."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -179,6 +179,13 @@ class Database:
                     expires_at TEXT NOT NULL,
                     revoked_reason TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS auth_login_attempts (
+                    attempt_key TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    window_started_at TEXT NOT NULL,
+                    blocked_until TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS people (
@@ -323,6 +330,27 @@ class Database:
             if "revoked_reason" not in session_cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN revoked_reason TEXT NOT NULL DEFAULT ''")
 
+            # Однократная миграция старых открытых токенов на SHA-256-отпечатки.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            migration = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = ?",
+                ("session_tokens_sha256_v1",),
+            ).fetchone()
+            if migration is None:
+                rows = conn.execute("SELECT token FROM sessions").fetchall()
+                for row in rows:
+                    raw_token = str(row["token"])
+                    conn.execute(
+                        "UPDATE sessions SET token = ? WHERE token = ?",
+                        (hash_session_token(raw_token), raw_token),
+                    )
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("session_tokens_sha256_v1", _utc_iso()),
+                )
+
     def _seed_defaults(self) -> None:
         now = _utc_iso()
         with self._lock, self._connect() as conn:
@@ -376,35 +404,79 @@ class Database:
                     ),
                 )
                 logger.info("Создан начальный руководитель из .env: %s", env_email.lower())
-            self._seed_rbac_tables(conn, now)
+            self._seed_permission_catalog(conn)
 
-    def _seed_rbac_tables(self, conn: sqlite3.Connection, now: str) -> None:
-        catalog = sorted({perm for spec in ROLE_DEFINITIONS.values() for perm in spec["permissions"]})
-        catalog.append("roles:manage")
-        for code in sorted(set(catalog)):
-            conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
-        for name, spec in ROLE_DEFINITIONS.items():
-            cur = conn.execute(
-                """
-                INSERT OR IGNORE INTO roles (name, label, description, landing, pages_json, self_scoped)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    name,
-                    str(spec["label"]),
-                    str(spec["description"]),
-                    str(spec["landing"]),
-                    json.dumps(list(spec["pages"]), ensure_ascii=False),
-                    1 if spec["self_scoped"] else 0,
-                ),
+    def _seed_permission_catalog(self, conn: sqlite3.Connection) -> None:
+        """Каталог функций. Готовых ролей нет — их создают и наполняют через API."""
+        catalog = {
+            "dashboard:read": "Общий дашборд",
+            "dashboard:self": "Только свой статус",
+            "schedule:read": "Чтение расписания",
+            "schedule:write": "Правка расписания",
+            "analytics:read": "Аналитика",
+            "reports:read": "Чтение отчётов",
+            "reports:generate": "Генерация отчётов",
+            "attendance:read_all": "Весь журнал проходов",
+            "attendance:read_self": "Только свои проходы",
+            "attendance:export": "Экспорт журнала",
+            "attendance:checkout": "Отметка выхода",
+            "people:read": "База людей",
+            "camera:view": "Просмотр камер",
+            "camera:recognize": "Распознавание с камеры",
+            "notifications:read": "Уведомления",
+            "profile:self": "Свой профиль",
+            "roles:manage": "Создание ролей и функций",
+        }
+        for code, label in catalog.items():
+            conn.execute(
+                "INSERT INTO permissions (code, label) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET label = excluded.label",
+                (code, label),
             )
-            if cur.rowcount == 0:
-                continue  # не возвращаем права, снятые через API
-            for perm in spec["permissions"]:
+
+        # Стартовые шаблоны создаются только при первом создании БД.
+        # После этого роли полностью динамические: администратор может менять
+        # разрешения и удалять незащищённые шаблоны; удалённые роли не воскрешаются.
+        # При обновлении существующей БД пользовательские роли и назначения сохраняются.
+        starter_roles = {
+            "manager": (
+                "Администратор", "Полный рабочий доступ и управление ролями",
+                ["dashboard:read", "schedule:read", "schedule:write", "analytics:read",
+                 "reports:read", "reports:generate", "attendance:read_all", "attendance:export",
+                 "people:read", "notifications:read", "profile:self", "roles:manage"],
+                ["dashboard", "schedule", "analytics", "reports", "attendance", "people",
+                 "notifications", "profile", "roles"], "index.html", False,
+            ),
+            "security": (
+                "Охрана", "Камеры и контроль проходов",
+                ["camera:view", "camera:recognize", "attendance:read_all", "attendance:checkout",
+                 "attendance:export", "people:read", "schedule:read", "notifications:read", "profile:self"],
+                ["camera", "attendance", "people", "schedule", "notifications", "profile"], "camera.html", False,
+            ),
+            "employee": (
+                "Сотрудник", "Личные данные и история проходов",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "attendance", "profile"], "index.html", True,
+            ),
+            "staff": (
+                "Персонал", "Персональный статус и профиль",
+                ["dashboard:self", "attendance:read_self", "profile:self"],
+                ["dashboard", "profile"], "index.html", True,
+            ),
+        }
+        # Наличие защищённой bootstrap-роли означает, что это уже не первичная
+        # установка. Не восстанавливаем удалённые администратором starter-роли.
+        fresh_install = conn.execute("SELECT 1 FROM roles WHERE name = 'manager'").fetchone() is None
+        if fresh_install:
+            for name, (label, description, permissions, pages, landing, self_scoped) in starter_roles.items():
                 conn.execute(
-                    "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
-                    (name, perm),
+                    "INSERT INTO roles (name, label, description, landing, pages_json, self_scoped) VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, label, description, landing, json.dumps(pages, ensure_ascii=False), int(self_scoped)),
                 )
+                for code in permissions:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
+                        (name, code),
+                    )
 
     # ------------------------------------------------------------------
     # 1. Пользователи, заявки на доступ и RBAC
@@ -465,7 +537,7 @@ class Database:
         phone: str = "",
         linked_person_name: str = "",
     ) -> Dict[str, Any]:
-        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в FaceAccess.exe."""
+        """Создаёт заявку со статусом `pending` — вход откроется после одобрения в Cerberus.exe."""
         linked = linked_person_name.strip() or f"{first_name.strip()} {last_name.strip()}".strip()
         return self.create_user(
             first_name=first_name,
@@ -488,6 +560,8 @@ class Database:
         """Подтверждает аккаунт и назначает роль (вызывается из локальной C++ консоли)."""
         norm_role = normalize_role(role)
         with self._lock, self._connect() as conn:
+            if conn.execute("SELECT 1 FROM roles WHERE name = ?", (norm_role,)).fetchone() is None:
+                raise ValueError(f"Роль «{norm_role}» не существует")
             existing = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             if existing is None:
                 return None
@@ -519,6 +593,75 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
             return self._user_public(row)
 
+    @staticmethod
+    def _login_attempt_keys(email: str, client_ip: str) -> tuple[str, str]:
+        email_key = hashlib.sha256(("email:" + email.strip().lower()).encode("utf-8")).hexdigest()
+        ip_key = hashlib.sha256(("ip:" + (client_ip.strip() or "unknown")).encode("utf-8")).hexdigest()
+        return email_key, ip_key
+
+    def is_login_rate_limited(
+        self, email: str, client_ip: str, max_attempts: int = 8, window_seconds: int = 900,
+    ) -> bool:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT attempts, window_started_at, blocked_until FROM auth_login_attempts WHERE attempt_key IN (?, ?)",
+                keys,
+            ).fetchall()
+            for row in rows:
+                blocked_until = str(row["blocked_until"] or "")
+                if blocked_until:
+                    try:
+                        if datetime.fromisoformat(blocked_until) > now:
+                            return True
+                    except ValueError:
+                        pass
+                try:
+                    started = datetime.fromisoformat(row["window_started_at"])
+                except ValueError:
+                    started = now - timedelta(seconds=window_seconds + 1)
+                if (now - started).total_seconds() < window_seconds and int(row["attempts"]) >= max_attempts:
+                    return True
+            return False
+
+    def record_login_failure(
+        self, email: str, client_ip: str, max_attempts: int = 8,
+        window_seconds: int = 900, lockout_seconds: int = 900,
+    ) -> None:
+        now = _utc_now()
+        keys = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            for key in keys:
+                row = conn.execute(
+                    "SELECT attempts, window_started_at FROM auth_login_attempts WHERE attempt_key = ?",
+                    (key,),
+                ).fetchone()
+                try:
+                    started = datetime.fromisoformat(row["window_started_at"]) if row else now
+                except ValueError:
+                    started = now
+                if row is None or (now - started).total_seconds() >= window_seconds:
+                    attempts, started = 1, now
+                else:
+                    attempts = int(row["attempts"]) + 1
+                blocked_until = (now + timedelta(seconds=lockout_seconds)).isoformat() if attempts >= max_attempts else ""
+                conn.execute(
+                    """INSERT INTO auth_login_attempts (attempt_key, attempts, window_started_at, blocked_until)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(attempt_key) DO UPDATE SET attempts=excluded.attempts,
+                    window_started_at=excluded.window_started_at, blocked_until=excluded.blocked_until""",
+                    (key, attempts, started.isoformat(), blocked_until),
+                )
+
+    def clear_login_failures(self, email: str, client_ip: str, include_ip: bool = True) -> None:
+        email_key, ip_key = self._login_attempt_keys(email, client_ip)
+        with self._lock, self._connect() as conn:
+            if include_ip:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key IN (?, ?)", (email_key, ip_key))
+            else:
+                conn.execute("DELETE FROM auth_login_attempts WHERE attempt_key = ?", (email_key,))
+
     def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
         clean_email = email.strip().lower()
         with self._lock, self._connect() as conn:
@@ -529,12 +672,13 @@ class Database:
 
     def create_session(self, user_id: int, remember: bool = False) -> str:
         token = secrets.token_urlsafe(32)
+        token_hash = hash_session_token(token)
         now = _utc_now()
         ttl = timedelta(days=14 if remember else 1)
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO sessions (token, user_id, created_at, expires_at, revoked_reason) VALUES (?, ?, ?, ?, '')",
-                (token, user_id, now.isoformat(), (now + ttl).isoformat()),
+                (token_hash, user_id, now.isoformat(), (now + ttl).isoformat()),
             )
         return token
 
@@ -542,7 +686,7 @@ class Database:
         """
         Проверяет Bearer-токен и возвращает `(user_or_none, reason)`:
         - `(user, 'ok')` — сессия активна и аккаунт одобрен.
-        - `(None, 'blocked')` — аккаунт заблокирован администратором в FaceAccess.exe.
+        - `(None, 'blocked')` — аккаунт заблокирован администратором в Cerberus.exe.
         - `(None, 'pending')` — аккаунт ожидает подтверждения.
         - `(None, 'invalid')` — токен отсутствует, истёк или удалён.
         """
@@ -556,7 +700,7 @@ class Database:
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token = ?
                 """,
-                (token,),
+                (hash_session_token(token),),
             ).fetchone()
             if row is None:
                 return None, "invalid"
@@ -567,7 +711,7 @@ class Database:
             if status == AccountStatus.PENDING.value:
                 return None, "pending"
             if datetime.fromisoformat(row["expires_at"]) < _utc_now():
-                conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
                 return None, "invalid"
             if status != AccountStatus.APPROVED.value or revoked:
                 return None, "invalid"
@@ -578,8 +722,10 @@ class Database:
         return user if reason == "ok" else None
 
     def delete_session(self, token: str) -> None:
+        if not token:
+            return
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute("DELETE FROM sessions WHERE token = ?", (hash_session_token(token),))
 
     def list_users(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -604,12 +750,22 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._user_public(row) if row else None
 
-    def change_user_password(self, user_id: int, old_password: str, new_password: str) -> bool:
+    def change_user_password(
+        self, user_id: int, old_password: str, new_password: str, current_token: Optional[str] = None,
+    ) -> bool:
+        """Меняет пароль и отзывает все остальные сессии пользователя."""
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
             if row is None or not verify_password(old_password, row["password_hash"]):
                 return False
             conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), user_id))
+            if current_token:
+                conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                    (int(user_id), hash_session_token(current_token)),
+                )
+            else:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
             return True
 
     def delete_user(self, user_id: int) -> bool:
@@ -623,6 +779,8 @@ class Database:
         linked = (row["linked_person_name"] or "").strip() or full_name
         dynamic = self.permissions_for_role(role)
         pages = self.pages_for_role(role)
+        if "roles:manage" in dynamic and "roles" not in pages:
+            pages.append("roles")
         return {
             "id": row["id"],
             "first_name": row["first_name"],
@@ -631,13 +789,14 @@ class Database:
             "email": row["email"],
             "phone": row["phone"],
             "role": role,
-            "role_label": self.role_label(role) or get_role_label(role),
+            "role_label": self.role_label(role) or role,
             "account_status": row["account_status"],
             "requested_role": row["requested_role"],
             "linked_person_name": linked,
-            "allowed_pages": pages or get_allowed_pages(role),
-            "permissions": dynamic if self.role_label(role) else get_role_permissions(role),
-            "landing_page": self.landing_for_role(role) or default_landing_page(role),
+            "allowed_pages": pages or ["profile"],
+            "permissions": dynamic,
+            "self_scoped": self.role_is_self_scoped(role),
+            "landing_page": self.landing_for_role(role) or "index.html",
             "created_at": row["created_at"],
         }
 
@@ -659,6 +818,9 @@ class Database:
                 }
                 for r in rows
             ]
+
+    def add_camera(self, name: str, zone: str = "Главный вход", source: str = "0", active: bool = True) -> Dict[str, Any]:
+        return self.upsert_camera(name=name, zone=zone, source=source, active=active)
 
     def upsert_camera(
         self,
@@ -750,6 +912,11 @@ class Database:
             row = conn.execute("SELECT label FROM roles WHERE name = ?", (str(role_name),)).fetchone()
             return str(row["label"]) if row else ""
 
+    def role_is_self_scoped(self, role_name: str) -> bool:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT self_scoped FROM roles WHERE name = ?", (str(role_name),)).fetchone()
+            return bool(row["self_scoped"]) if row else False
+
     def landing_for_role(self, role_name: str) -> str:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT landing FROM roles WHERE name = ?", (str(role_name),)).fetchone()
@@ -768,11 +935,26 @@ class Database:
         clean = str(name or "").strip().lower()
         if not clean:
             raise ValueError("Имя роли пустое")
-        if not all(ch.isalnum() or ch in "_-" for ch in clean):
-            raise ValueError("Имя роли: только буквы, цифры, _ и -")
-        if clean == "admin" and permissions is not None:
-            permissions = sorted(set(permissions) | {"roles:manage"})
+        if permissions is not None and not isinstance(permissions, (list, tuple, set)):
+            raise ValueError("Разрешения должны быть переданы списком.")
+        if pages is not None and not isinstance(pages, (list, tuple, set)):
+            raise ValueError("Список страниц должен быть передан массивом.")
+        if not clean.isascii() or not all(ch.isalnum() or ch in "_-" for ch in clean):
+            raise ValueError("Код роли может содержать только латинские буквы, цифры, _ и -")
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise ValueError("Укажите отображаемое название роли.")
+        if len(clean_label) > 80:
+            raise ValueError("Название роли слишком длинное (макс. 80 символов).")
+        normalized_permissions = list(dict.fromkeys(str(code).strip() for code in (permissions or []) if str(code).strip()))
+        if clean == "manager" and permissions is not None and "roles:manage" not in normalized_permissions:
+            raise ValueError("Нельзя лишить системную роль администратора права roles:manage")
         with self._lock, self._connect() as conn:
+            if permissions is not None:
+                allowed = {str(row["code"]) for row in conn.execute("SELECT code FROM permissions").fetchall()}
+                unknown = sorted(set(normalized_permissions) - allowed)
+                if unknown:
+                    raise ValueError("Неизвестные разрешения: " + ", ".join(unknown))
             conn.execute(
                 """
                 INSERT INTO roles (name, label, description, landing, pages_json, self_scoped)
@@ -786,7 +968,7 @@ class Database:
                 """,
                 (
                     clean,
-                    label.strip() or clean,
+                    clean_label,
                     description.strip(),
                     landing.strip() or "index.html",
                     json.dumps(list(pages or []), ensure_ascii=False),
@@ -794,10 +976,8 @@ class Database:
                 ),
             )
             if permissions is not None:
-                for code in permissions:
-                    conn.execute("INSERT OR IGNORE INTO permissions (code, label) VALUES (?, ?)", (code, code))
                 conn.execute("DELETE FROM role_permissions WHERE role_name = ?", (clean,))
-                for code in permissions:
+                for code in normalized_permissions:
                     conn.execute(
                         "INSERT OR IGNORE INTO role_permissions (role_name, permission_code) VALUES (?, ?)",
                         (clean, code),
@@ -807,9 +987,13 @@ class Database:
 
     def delete_role(self, name: str) -> bool:
         clean = str(name or "").strip().lower()
-        if clean in {"admin", "manager", "security", "employee", "staff"}:
+        if not clean:
             return False
         with self._lock, self._connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE role = ? LIMIT 1", (clean,)).fetchone():
+                raise ValueError("Нельзя удалить роль, пока она назначена пользователям. Сначала переназначьте их.")
+            if clean == "manager":
+                raise ValueError("Нельзя удалить базовую роль первого администратора.")
             cur = conn.execute("DELETE FROM roles WHERE name = ?", (clean,))
             return cur.rowcount > 0
 
@@ -1160,19 +1344,6 @@ class Database:
         """Персональная сводка для ролей `employee` (свои опоздания) и `staff` (опоздала/не опоздала)."""
         today = today_str or date.today().isoformat()
         rows = self.list_attendance(exact_person_name=person_name, limit=90)
-        today_rec = next((r for r in rows if r["date"] == today), None)
-        if today_rec is None:
-            today_status = "Не отмечен(а)"
-            is_late_today = False
-            check_in_today = "—"
-            check_out_today = "—"
-        else:
-            is_late_today = today_rec["status"] == "Опоздал"
-            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
-            check_in_today = today_rec["check_in"]
-            check_out_today = today_rec["check_out"]
-
-        late_rows = [r for r in rows if r["status"] == "Опоздал"]
         person = self.get_person_by_name(person_name)
         p_group = person["group_name"] if person else ""
         linked_role = ""
@@ -1183,6 +1354,36 @@ class Database:
             ).fetchone()
             if urow:
                 linked_role = str(urow["role"] or "")
+
+        schedule_cache: Dict[str, Dict[str, Any]] = {}
+
+        def _row_is_late(row: Dict[str, Any]) -> bool:
+            # Статус прохода может стать «Вышел» после checkout, но это не должно
+            # стирать факт опоздания. Пересчитываем его по времени входа и расписанию.
+            group = str(row.get("group") or p_group or "")
+            if group not in schedule_cache:
+                schedule_cache[group] = self.get_schedule_for_group(group, user_role=linked_role)
+            try:
+                event_dt = datetime.strptime(
+                    f"{row['date']} {row['check_in']}", "%Y-%m-%d %H:%M"
+                )
+                return bool(evaluate_arrival_against_schedule(schedule_cache[group], event_dt)["is_late"])
+            except (KeyError, TypeError, ValueError):
+                return row.get("status") == "Опоздал"
+
+        today_rec = next((r for r in rows if r["date"] == today), None)
+        if today_rec is None:
+            today_status = "Не отмечен(а)"
+            is_late_today = False
+            check_in_today = "—"
+            check_out_today = "—"
+        else:
+            is_late_today = _row_is_late(today_rec)
+            today_status = "Опоздал(а)" if is_late_today else "Вовремя"
+            check_in_today = today_rec["check_in"]
+            check_out_today = today_rec["check_out"]
+
+        late_rows = [r for r in rows if _row_is_late(r)]
         sched = self.get_schedule_for_group(p_group, user_role=linked_role)
         try:
             ref_dt = datetime.strptime(today, "%Y-%m-%d")

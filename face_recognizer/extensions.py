@@ -37,7 +37,7 @@ import numpy as np
 
 from .config import DB_SCHEMA_VERSION, DEFAULT_MODEL
 from .core import (
-    DeepFace,
+    get_deepface,
     FaceDatabase,
     ImageInput,
     MatchResult,
@@ -51,6 +51,7 @@ from .core import (
 logger = logging.getLogger("face_recognizer.extensions")
 
 _AUDIT_LOCK = threading.Lock()
+_EMOTION_LOCK = threading.Lock()
 _AUDIT_LOG: List[Dict[str, Any]] = []
 _EYE_CASCADE: Optional[cv2.CascadeClassifier] = None
 
@@ -128,7 +129,11 @@ def _get_eye_cascade() -> cv2.CascadeClassifier:
     return _EYE_CASCADE
 
 
-def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResult:
+def analyze_emotion(
+    image: ImageInput,
+    camera_id: str = "cam-0",
+    face_box: Optional[Any] = None,
+) -> EmotionResult:
     """
     Определяет доминирующую эмоцию человека через `DeepFace.analyze(actions=['emotion'])`.
 
@@ -139,30 +144,28 @@ def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResul
     """
     try:
         bgr = _load_bgr_image(image)
-        det = detect_face(bgr, camera_id=camera_id)
-        if not det.found:
-            return EmotionResult(
-                dominant_emotion="unknown",
-                camera_id=camera_id,
-                available=False,
-                error="Лицо не найдено",
-            )
-        if DeepFace is None:
-            return EmotionResult(
-                dominant_emotion="neutral",
-                scores={"neutral": 1.0},
-                camera_id=camera_id,
-                available=False,
-                error="DeepFace не установлен",
-            )
+        if face_box is None:
+            det = detect_face(bgr, camera_id=camera_id)
+            if not det.found:
+                return EmotionResult(
+                    dominant_emotion="unknown",
+                    camera_id=camera_id,
+                    available=False,
+                    error="Лицо не найдено",
+                )
+            face_box = det.faces[0]
 
-        crop = _crop_face_region(bgr, det.faces[0])
-        analysis = DeepFace.analyze(
-            img_path=crop,
-            actions=["emotion"],
-            detector_backend="skip",
-            enforce_detection=False,
-        )
+        crop = _crop_face_region(bgr, face_box)
+        deepface = get_deepface()
+        # DeepFace/TensorFlow не запускаем параллельно на нескольких камерах:
+        # это снижает пики RAM и избегает конкурентной инициализации модели.
+        with _EMOTION_LOCK:
+            analysis = deepface.analyze(
+                img_path=crop,
+                actions=["emotion"],
+                detector_backend="skip",
+                enforce_detection=False,
+            )
         item = analysis[0] if isinstance(analysis, list) else analysis
         raw_scores = item.get("emotion", {})
         scores = {str(k): round(float(v), 2) for k, v in raw_scores.items()}
@@ -176,7 +179,7 @@ def analyze_emotion(image: ImageInput, camera_id: str = "cam-0") -> EmotionResul
     except Exception as exc:
         logger.warning("analyze_emotion[%s] fallback: %s", camera_id, exc)
         return EmotionResult(
-            dominant_emotion="neutral",
+            dominant_emotion="unknown",
             camera_id=camera_id,
             available=False,
             error=str(exc),

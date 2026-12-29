@@ -1,5 +1,5 @@
 """
-Временный настольный пульт FaceAccess (`desktop_app.py`).
+Временный настольный пульт Cerberus (`desktop_app.py`).
 =========================================================
 
 Зачем нужен этот файл (простыми словами, как для детского сада):
@@ -108,7 +108,7 @@ def format_event_row(
 # ГЛАВНОЕ ДИАЛОГОВОЕ ОКНО (Tkinter + OpenCV + face_recognizer)
 # ============================================================================
 
-class FaceAccessDesktopApp:
+class CerberusDesktopApp:
     """Удобное временное настольное окно, где всё видно сразу без браузера и консоли."""
 
     def __init__(self, db_path: Optional[Path] = None, csv_path: Optional[Path] = None) -> None:
@@ -172,6 +172,12 @@ class FaceAccessDesktopApp:
         self._latest_result: Optional[Dict[str, Any]] = None
         self._event_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue()
         self._last_seen_by_name: Dict[str, float] = {}
+        self._emotion_cache: Dict[Tuple[str, str], Tuple[float, str]] = {}
+        self._presence_last_seen: Dict[str, float] = {}
+        self._present_names: set[str] = set()
+        self._speech_queue: "queue.Queue[Optional[str]]" = queue.Queue()
+        self._speech_thread = threading.Thread(target=self._speech_worker, daemon=True)
+        self._speech_thread.start()
 
         # Счётчики за сегодня
         self._came_today: set[str] = set()
@@ -182,11 +188,7 @@ class FaceAccessDesktopApp:
 
         # Создаём главное окно
         self.root = tk.Tk()
-        try:
-            self.root.iconbitmap(str(Path(__file__).resolve().parent / "cpp_app" / "assets" / "faceaccess.ico"))
-        except Exception:
-            pass
-        self.root.title("FaceAccess Desktop — Живой пульт распознавания (без сайта и БД)")
+        self.root.title("Cerberus Desktop — Живой пульт распознавания (без сайта и БД)")
         self.root.geometry("1220x740")
         self.root.minsize(1020, 640)
         self.root.configure(bg="#f1f5f9")
@@ -195,8 +197,10 @@ class FaceAccessDesktopApp:
         # Настройки UI
         self.var_camera_idx = tk.IntVar(value=0)
         self.var_model_name = tk.StringVar(value="ArcFace")
-        self.var_with_emotion = tk.BooleanVar(value=False)
+        self.var_with_emotion = tk.BooleanVar(value=True)
         self.var_with_liveness = tk.BooleanVar(value=False)
+        self.var_voice_greeting = tk.BooleanVar(value=False)
+        self.var_voice_goodbye = tk.BooleanVar(value=False)
         self.var_dedup_sec = tk.IntVar(value=15)
         self.var_start_time = tk.StringVar(value="08:30")
 
@@ -224,7 +228,7 @@ class FaceAccessDesktopApp:
 
         tk.Label(
             top,
-            text="FaceAccess Desktop",
+            text="Cerberus Desktop",
             fg="#ffffff",
             bg="#0f172a",
             font=("Segoe UI", 14, "bold"),
@@ -260,7 +264,7 @@ class FaceAccessDesktopApp:
 
         self.btn_start = tk.Button(
             cam_bar,
-            text="Запустить камеру",
+            text="▶ Запустить камеру",
             command=self.start_camera,
             bg="#2563eb",
             fg="#ffffff",
@@ -276,7 +280,7 @@ class FaceAccessDesktopApp:
 
         self.btn_stop = tk.Button(
             cam_bar,
-            text="Остановить",
+            text="⏹ Остановить",
             command=self.stop_camera,
             state=tk.DISABLED,
             bg="#e2e8f0",
@@ -307,7 +311,7 @@ class FaceAccessDesktopApp:
         self.video_canvas.create_text(
             340,
             240,
-            text="Нажмите «Запустить камеру»\nили добавьте человека из фото ниже",
+            text="Нажмите «▶ Запустить камеру»\nили добавьте человека из фото ниже",
             fill="#94a3b8",
             font=("Segoe UI", 13),
             justify=tk.CENTER,
@@ -320,7 +324,7 @@ class FaceAccessDesktopApp:
 
         tk.Button(
             bottom_bar,
-            text="Запомнить лицо с камеры",
+            text="➕ Запомнить лицо с камеры",
             command=self.add_person_from_camera,
             bg="#16a34a",
             fg="#ffffff",
@@ -416,7 +420,7 @@ class FaceAccessDesktopApp:
         p_btns.pack(fill=tk.X)
         tk.Button(
             p_btns,
-            text="Из файла",
+            text="➕ Из файла",
             command=self.add_person_from_file,
             bg="#2563eb",
             fg="#ffffff",
@@ -437,7 +441,7 @@ class FaceAccessDesktopApp:
 
         # Вкладка 3: Статистика и настройки
         tab_stats = tk.Frame(self.notebook, bg="#ffffff", padx=12, pady=12)
-        self.notebook.add(tab_stats, text="Статистика")
+        self.notebook.add(tab_stats, text="⚙️ Статистика")
 
         self.lbl_stat_db = tk.Label(tab_stats, text="Людей в базе: 0", bg="#ffffff", font=("Segoe UI", 11, "bold"), anchor="w")
         self.lbl_stat_db.pack(fill=tk.X, pady=3)
@@ -466,6 +470,30 @@ class FaceAccessDesktopApp:
             bg="#ffffff",
             anchor="w",
         ).pack(fill=tk.X, pady=3)
+        ttk.Separator(tab_stats, orient="horizontal").pack(fill=tk.X, pady=8)
+        tk.Label(tab_stats, text="Голосовые уведомления", bg="#ffffff", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill=tk.X, pady=(2, 4))
+        tk.Checkbutton(
+            tab_stats,
+            text="Говорить при появлении: «Здравствуйте, имя»",
+            variable=self.var_voice_greeting,
+            bg="#ffffff",
+            anchor="w",
+        ).pack(fill=tk.X, pady=3)
+        tk.Checkbutton(
+            tab_stats,
+            text="Говорить после ухода из зоны камеры: «До свидания, имя»",
+            variable=self.var_voice_goodbye,
+            bg="#ffffff",
+            anchor="w",
+        ).pack(fill=tk.X, pady=3)
+        tk.Label(
+            tab_stats,
+            text="Уход фиксируется, если лицо не появляется в кадре 8 секунд. Для точного контроля выхода камера должна смотреть на проход.",
+            bg="#ffffff",
+            fg="#64748b",
+            justify=tk.LEFT,
+            wraplength=390,
+        ).pack(fill=tk.X, pady=(2, 6))
 
         row_t = tk.Frame(tab_stats, bg="#ffffff", pady=6)
         row_t.pack(fill=tk.X)
@@ -487,6 +515,30 @@ class FaceAccessDesktopApp:
             pady=8,
             font=("Consolas", 8),
         ).pack(fill=tk.X, pady=(16, 0))
+
+    def _speech_worker(self) -> None:
+        """Озвучивает события в отдельном потоке, не блокируя интерфейс камеры."""
+        try:
+            import pyttsx3  # type: ignore[import-untyped]
+            engine = pyttsx3.init()
+        except Exception:
+            return
+        while True:
+            phrase = self._speech_queue.get()
+            if phrase is None:
+                self._speech_queue.task_done()
+                return
+            try:
+                engine.say(phrase)
+                engine.runAndWait()
+            except Exception:
+                pass
+            finally:
+                self._speech_queue.task_done()
+
+    def _queue_speech(self, phrase: str, enabled: bool) -> None:
+        if enabled and phrase.strip():
+            self._speech_queue.put(phrase)
 
     # ------------------------------------------------------------------
     # РАБОТА КАМЕРЫ В ФОНОВОМ ПОТОКЕ (ОКНО НЕ ЗАВИСАЕТ!)
@@ -536,9 +588,21 @@ class FaceAccessDesktopApp:
                     latency_ms = (time.perf_counter() - t0) * 1000.0
 
                     emotion_str = ""
-                    if res.status in {"matched", "unknown"} and self.var_with_emotion.get():
-                        emo = self._ml_analyze_emotion(frame, camera_id=f"cam-{cam_idx}")
-                        emotion_str = emo.dominant_emotion if emo else ""
+                    if res.status == "matched" and res.box is not None and self.var_with_emotion.get():
+                        cache_key = (f"cam-{cam_idx}", str(res.name))
+                        cached = self._emotion_cache.get(cache_key)
+                        now_emotion = time.monotonic()
+                        if cached and now_emotion - cached[0] < 1.5:
+                            emotion_str = cached[1]
+                        else:
+                            emo = self._ml_analyze_emotion(
+                                frame, camera_id=f"cam-{cam_idx}", face_box=res.box
+                            )
+                            emotion_str = emo.dominant_emotion if emo and emo.available else ""
+                            self._emotion_cache[cache_key] = (now_emotion, emotion_str)
+                        if len(self._emotion_cache) > 128:
+                            oldest = min(self._emotion_cache, key=lambda key: self._emotion_cache[key][0])
+                            self._emotion_cache.pop(oldest, None)
                     live_note = ""
                     if res.status in {"matched", "unknown"} and self.var_with_liveness.get():
                         lv = self._ml_liveness_check(frame, camera_id=f"cam-{cam_idx}")
@@ -632,6 +696,15 @@ class FaceAccessDesktopApp:
             self._last_latency_ms = ev.get("latency_ms", 0.0)
             key = ev["name"] if ev["matched"] and ev["name"] else "__unknown__"
             now_m = time.monotonic()
+            if ev["matched"] and ev.get("name"):
+                person_name = str(ev["name"]).strip()
+                self._presence_last_seen[person_name] = now_m
+                if person_name not in self._present_names:
+                    self._present_names.add(person_name)
+                    self._queue_speech(
+                        f"Здравствуйте, {person_name}",
+                        bool(self.var_voice_greeting.get()),
+                    )
             dedup = max(1, int(self.var_dedup_sec.get()))
             if now_m - self._last_seen_by_name.get(key, 0.0) < dedup:
                 self._refresh_stats()
@@ -647,10 +720,10 @@ class FaceAccessDesktopApp:
                 self._came_today.add(ev["name"])
                 if row[2] == "Опоздал":
                     self._late_today.add(ev["name"])
-                self.lbl_last_detect.config(text=f"{ev['name']} ({row[3]})", fg="#15803d")
+                self.lbl_last_detect.config(text=f"✅ {ev['name']} ({row[3]})", fg="#15803d")
             else:
                 self._unknown_count += 1
-                self.lbl_last_detect.config(text="Неизвестное лицо", fg="#dc2626")
+                self.lbl_last_detect.config(text="⚠️ Неизвестное лицо", fg="#dc2626")
 
             append_attendance_csv(
                 self.csv_path,
@@ -662,6 +735,17 @@ class FaceAccessDesktopApp:
                 ev.get("camera_label", "cam-0"),
             )
             self._refresh_stats()
+
+        # Если человек больше не появляется в кадре, фиксируем выход из зоны наблюдения.
+        now_presence = time.monotonic()
+        for person_name, last_seen in list(self._presence_last_seen.items()):
+            if now_presence - last_seen >= 8.0:
+                self._presence_last_seen.pop(person_name, None)
+                self._present_names.discard(person_name)
+                self._queue_speech(
+                    f"До свидания, {person_name}",
+                    bool(self.var_voice_goodbye.get()),
+                )
 
         self.root.after(33, self._ui_tick)
 
@@ -682,14 +766,14 @@ class FaceAccessDesktopApp:
         warn = res.get("doppelganger_warning")
         msg = f"Человек «{name.strip()}» добавлен! Всего фото-эталонов: {res.get('reference_count', 1)}."
         if warn:
-            msg += f"\nВнимание: очень похож на {warn}."
+            msg += f"\n⚠️ Внимание: очень похож на {warn}."
         self.messagebox.showinfo("Готово", msg)
 
     def add_person_from_camera(self) -> None:
         with self._frame_lock:
             frame = self._latest_frame.copy() if self._latest_frame is not None else None
         if frame is None:
-            self.messagebox.showinfo("Камера выключена", "Сначала нажмите «Запустить камеру», чтобы сделать снимок лица.")
+            self.messagebox.showinfo("Камера выключена", "Сначала нажмите «▶ Запустить камеру», чтобы сделать снимок лица.")
             return
         self._enroll_frame(frame)
 
@@ -757,8 +841,11 @@ class FaceAccessDesktopApp:
 
 
 def launch_desktop_gui() -> None:
-    """Точка входа для запуска настольного окна (`python desktop_app.py` или `python run.py --gui`)."""
-    app = FaceAccessDesktopApp()
+    """Точка входа: проверяет и при необходимости устанавливает ML-зависимости."""
+    from backend.dependency_setup import ensure_required_ml_dependencies
+
+    ensure_required_ml_dependencies(log_callback=print)
+    app = CerberusDesktopApp()
     app.run()
 
 

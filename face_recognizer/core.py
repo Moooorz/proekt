@@ -35,10 +35,26 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple, Union
 import cv2
 import numpy as np
 
-try:
-    from deepface import DeepFace  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - DeepFace более НЕ требуется (v6.0: ONNX ArcFace)
-    DeepFace = None
+# DeepFace загружается лениво: TensorFlow тяжёлый и не должен замедлять старт
+# ONNX-конвейера. Сам пакет обязателен и проверяется установщиком.
+DeepFace = None
+
+
+def get_deepface() -> Any:
+    """Ленивая потокобезопасная загрузка DeepFace после установки зависимостей."""
+    global DeepFace
+    if DeepFace is None:
+        with _MODULE_LOCK:
+            if DeepFace is None:
+                try:
+                    from deepface import DeepFace as _DeepFace  # type: ignore[import-untyped]
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "DeepFace не установлен. Запустите установщик Cerberus или "
+                        "выполните pip install -r requirements.txt."
+                    ) from exc
+                DeepFace = _DeepFace
+    return DeepFace
 
 # v6.0: основной ML-стек — insightface + onnxruntime (ONNX ArcFace).
 # DeepFace/TensorFlow оставлены только как legacy-fallback для старых тестов.
@@ -638,11 +654,10 @@ def encode_face(
                 logger.debug("encode_face[%s]: engine=onnx-arcface dim=%d", camera_id, vec.shape[0])
                 return vec
 
-        if DeepFace is None:
-            raise RuntimeError("Не установлен ни один ML-движок (insightface+onnxruntime или deepface)")
+        deepface = get_deepface()
 
         with _MODULE_LOCK:
-            reps = DeepFace.represent(
+            reps = deepface.represent(
                 img_path=crop,
                 model_name=model_name,
                 detector_backend=DEEPFACE_CROP_BACKEND,
@@ -918,7 +933,8 @@ def find_person(
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
 
-            if best_name is not None and best_dist <= active_threshold:
+            # Small epsilon avoids rejecting an exact threshold match due to float32 rounding.
+            if best_name is not None and best_dist <= active_threshold + 1e-7:
                 confidence = calculate_confidence(best_dist, active_threshold)
                 if isinstance(database.get(best_name), dict):
                     database[best_name]["recognition_count"] = (

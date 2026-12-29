@@ -9,8 +9,7 @@
     try {
       urlTheme = new URLSearchParams(global.location.search).get("theme");
     } catch (_) {}
-    const saved = urlTheme || global.localStorage.getItem("fa-theme") || global.localStorage.getItem("theme") || "light";
-    const mode = "dark"; // единая тема «матрица»
+    const mode = "dark";
     document.documentElement.setAttribute("data-bs-theme", mode);
     document.documentElement.setAttribute("data-theme", mode);
   }

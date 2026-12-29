@@ -21,6 +21,8 @@ from __future__ import annotations
 import base64
 import logging
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -104,6 +106,9 @@ class MLService:
     def __init__(self, config: BackendConfig, db: Database) -> None:
         self.config = config
         self.db = db
+        self._emotion_lock = threading.Lock()
+        self._emotion_cache: Dict[tuple[str, str], Any] = {}
+        self._emotion_cache_ts: Dict[tuple[str, str], float] = {}
 
         # 1. Загружаем базу векторов лиц (зашифрованную, если задан AES-ключ, иначе JSON)
         self.faces_db = self._load_faces_db()
@@ -292,9 +297,40 @@ class MLService:
         live_obj = None
         heatmap_obj = None
 
+        # Эмоции анализируются независимо от with_extras: этот флаг оставлен
+        # только для тяжёлых дополнительных проверок. Кэш ограничивает ML-нагрузку.
+        # Эмоции оцениваются только для уже идентифицированного лица. DeepFace
+        # получает готовый bbox ArcFace/ReID, поэтому повторная детекция не нужна.
+        if rec_cfg.get("emotion_detect", True) and match_dict["status"] == "matched":
+            box_data = match_dict.get("box") or {}
+            try:
+                from face_recognizer import FaceBox
+                face_box = FaceBox(
+                    int(box_data["x"]), int(box_data["y"]),
+                    int(box_data["w"]), int(box_data["h"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                face_box = None
+            cache_key = (camera_id, str(match_dict.get("name", "")))
+            now_mono = time.monotonic()
+            with self._emotion_lock:
+                cached = self._emotion_cache.get(cache_key)
+                cached_at = self._emotion_cache_ts.get(cache_key, 0.0)
+                if cached is not None and now_mono - cached_at < 1.5:
+                    emotion_obj = cached
+                else:
+                    emotion_obj = analyze_emotion(
+                        frame, camera_id=camera_id, face_box=face_box
+                    )
+                    self._emotion_cache[cache_key] = emotion_obj
+                    self._emotion_cache_ts[cache_key] = now_mono
+                # Ограничиваем память кэша при большом количестве камер/лиц.
+                if len(self._emotion_cache) > 128:
+                    oldest = min(self._emotion_cache_ts, key=self._emotion_cache_ts.get)
+                    self._emotion_cache.pop(oldest, None)
+                    self._emotion_cache_ts.pop(oldest, None)
+
         if with_extras and match_dict["status"] in {"matched", "unknown"}:
-            if rec_cfg.get("emotion_detect"):
-                emotion_obj = analyze_emotion(frame, camera_id=camera_id)
             if rec_cfg.get("liveness_check"):
                 live_obj = liveness_check(frame, camera_id=camera_id)
             if rec_cfg.get("demographics_detect"):

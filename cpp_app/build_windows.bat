@@ -2,18 +2,18 @@
 setlocal
 
 echo ==============================================================
-echo   FaceAccess v5.0 Builder (Control Plane + Web Data Plane)
+echo   Cerberus v5.0 Builder (Control Plane + Web Data Plane)
 echo ==============================================================
 echo.
 
 set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..") do set "REPO_ROOT=%%~fI"
-set "OUT_EXE=%REPO_ROOT%\FaceAccess.exe"
-set "ICO_FILE=%SCRIPT_DIR%assets\faceaccess.ico"
+set "OUT_EXE=%REPO_ROOT%\Cerberus.exe"
+set "ICO_FILE=%SCRIPT_DIR%assets\cerberus.ico"
 set "RC_FILE=%SCRIPT_DIR%assets\app_icon.rc"
 set "RES_FILE=%SCRIPT_DIR%assets\app_icon.res"
 
-echo [1/5] Locating real Python and pre-installing FaceID + Web libraries...
+echo [1/5] Locating real Python and pre-installing Cerberus libraries...
 set "PY_CMD="
 set "PY_ARGS="
 
@@ -30,13 +30,13 @@ if not defined PY_CMD (
 )
 
 if not defined PY_CMD (
-    for %%V in (Python313 Python312 Python311 Python310 Python39) do (
+    for %%V in (Python311 Python310) do (
         if not defined PY_CMD if exist "%LOCALAPPDATA%\Programs\Python\%%V\python.exe" set "PY_CMD=%LOCALAPPDATA%\Programs\Python\%%V\python.exe"
     )
 )
 
 if not defined PY_CMD (
-    for %%V in (Python313 Python312 Python311 Python310) do (
+    for %%V in (Python311 Python310) do (
         if not defined PY_CMD if exist "C:\%%V\python.exe" set "PY_CMD=C:\%%V\python.exe"
     )
 )
@@ -45,7 +45,7 @@ if not defined PY_CMD (
     where py.exe >nul 2>&1
     if not errorlevel 1 (
         set "PY_CMD=py.exe"
-        set "PY_ARGS=-3"
+        set "PY_ARGS=-3.11"
     )
 )
 
@@ -57,28 +57,57 @@ if not defined PY_CMD (
 )
 
 echo     Found Python: %PY_CMD% %PY_ARGS%
-"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask" >nul 2>&1
+"%PY_CMD%" %PY_ARGS% -c "import sys; raise SystemExit(0 if sys.version_info[:2] in ((3,10),(3,11)) else 1)" >nul 2>&1
+if errorlevel 1 (
+    where py.exe >nul 2>&1
+    if not errorlevel 1 (
+        set "PY_CMD=py.exe"
+        set "PY_ARGS=-3.11"
+        "py.exe" -3.11 -c "import sys; raise SystemExit(0 if sys.version_info[:2] == (3,11) else 1)" >nul 2>&1
+        if not errorlevel 1 if exist "%REPO_ROOT%\.venv\Scripts\python.exe" rmdir /s /q "%REPO_ROOT%\.venv"
+    )
+)
+"%PY_CMD%" %PY_ARGS% -c "import sys; raise SystemExit(0 if sys.version_info[:2] in ((3,10),(3,11)) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo     [ERROR] DeepFace/TensorFlow require Python 3.10 or 3.11.
+    echo     [ERROR] Install Python 3.11 and run this builder again.
+    exit /b 1
+)
+if not exist "%REPO_ROOT%\.venv\Scripts\python.exe" (
+    echo     Creating project virtual environment...
+    "%PY_CMD%" %PY_ARGS% -m venv "%REPO_ROOT%\.venv"
+    if errorlevel 1 (
+        echo     [ERROR] Could not create the project virtual environment.
+        exit /b 1
+    )
+)
+set "PY_CMD=%REPO_ROOT%\.venv\Scripts\python.exe"
+set "PY_ARGS="
+"%PY_CMD%" -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras; from importlib.metadata import version; assert version('deepface') == '0.0.93' and version('tensorflow') == '2.16.2' and version('tf-keras') == '2.16.0'" >nul 2>&1
 if not errorlevel 1 (
     echo     [OK] OpenCV, NumPy, Pillow and Flask are already installed!
     goto :CHECK_YDB
 )
 
-echo     Installing precompiled wheels (opencv-python, numpy, pillow, flask, psutil)...
-echo     (This runs once during build so FaceAccess.exe and Web Portal start ready to use.)
-"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check opencv-python numpy pillow flask psutil
-if errorlevel 1 (
-    echo     [info] Retrying without strict binary-only flag...
-    "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check opencv-python numpy pillow flask psutil
-)
 
-"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask" >nul 2>&1
-if not errorlevel 1 (
-    echo     [OK] All FaceAccess Python libraries installed successfully!
-) else (
-    echo     [warn] Could not verify install. Check internet connection or run pip manually.
+echo     Installing required runtime: OpenCV + ONNX + DeepFace + CPU TensorFlow + voice...
+echo     (TensorFlow is large; this is performed once by the builder.)
+set "CERBERUS_PKGS=opencv-python==4.10.0.84 numpy==1.26.4 pillow==10.4.0 flask==3.0.3 psutil==6.0.0 onnxruntime==1.19.2 deepface==0.0.93 tensorflow==2.16.2 tf-keras==2.16.0 pyttsx3==2.98"
+"%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --only-binary=:all: --disable-pip-version-check %CERBERUS_PKGS%
+if errorlevel 1 (
+    echo     [info] Retrying without strict binary-only filter...
+    "%PY_CMD%" %PY_ARGS% -m pip install --prefer-binary --disable-pip-version-check %CERBERUS_PKGS%
 )
+"%PY_CMD%" %PY_ARGS% -c "import cv2, numpy, PIL, flask, psutil; from deepface import DeepFace; import tensorflow, tf_keras" >nul 2>&1
+if errorlevel 1 (
+    echo     [ERROR] Required ML dependencies are missing or broken.
+    echo     [ERROR] Check the Python environment and network, then run the builder again.
+    exit /b 1
+)
+echo     [OK] DeepFace, TensorFlow, ONNX and Cerberus runtime dependencies are ready.
 
 :CHECK_YDB
+if /i not "%DB_BACKEND%"=="yandex_ydb" goto :GEN_ICON
 "%PY_CMD%" %PY_ARGS% -c "import ydb, ydb.iam, jwt, cryptography" >nul 2>&1
 if not errorlevel 1 (
     echo     [OK] Yandex Cloud YDB SDK is ready!
@@ -100,7 +129,7 @@ echo     [OK] Yandex Cloud YDB SDK installed successfully!
 
 :GEN_ICON
 echo.
-echo [2/5] Generating FaceID icon (faceaccess.ico)...
+echo [2/5] Generating Cerberus icon (cerberus.ico)...
 "%PY_CMD%" %PY_ARGS% "%SCRIPT_DIR%scripts\generate_icon.py" "%ICO_FILE%"
 goto :FIND_COMPILER
 
@@ -168,7 +197,7 @@ popd
 if "%WERR%"=="0" set "RES_ARG=%RES_FILE%"
 
 :MINGW_COMPILE
-echo     Compiling FaceAccess.exe (C++17 + GDI+ smooth UI)...
+echo     Compiling Cerberus.exe (C++17 + GDI+ smooth UI)...
 if defined RES_ARG (
     "%GPP_BIN%" -std=c++17 -O2 -finput-charset=UTF-8 -DUNICODE -D_UNICODE -mwindows -municode -static-libgcc -static-libstdc++ -I"%SCRIPT_DIR%src" "%SCRIPT_DIR%src\main.cpp" "%SCRIPT_DIR%src\python_bridge.cpp" "%RES_ARG%" -lgdiplus -lcomdlg32 -lole32 -ldwmapi -lshell32 -lgdi32 -luser32 -o "%OUT_EXE%"
 ) else (
@@ -195,10 +224,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-if exist "%SCRIPT_DIR%build\Release\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\Release\FaceAccess.exe" "%OUT_EXE%" >nul
-if exist "%SCRIPT_DIR%build\FaceAccess.exe" copy /Y "%SCRIPT_DIR%build\FaceAccess.exe" "%OUT_EXE%" >nul
+if exist "%SCRIPT_DIR%build\Release\Cerberus.exe" copy /Y "%SCRIPT_DIR%build\Release\Cerberus.exe" "%OUT_EXE%" >nul
+if exist "%SCRIPT_DIR%build\Cerberus.exe" copy /Y "%SCRIPT_DIR%build\Cerberus.exe" "%OUT_EXE%" >nul
 if not exist "%OUT_EXE%" (
-    echo [ERROR] FaceAccess.exe was not produced by CMake.
+    echo [ERROR] Cerberus.exe was not produced by CMake.
     pause
     exit /b 1
 )
@@ -242,13 +271,13 @@ goto :MAKE_SHORTCUT
 :MAKE_SHORTCUT
 echo.
 echo [4/5] Build succeeded: %OUT_EXE%
-echo [5/5] Creating Desktop shortcut "FaceAccess FaceID"...
+echo [5/5] Creating Desktop shortcut "Cerberus"...
 cscript //nologo "%SCRIPT_DIR%scripts\create_shortcut.vbs" "%OUT_EXE%" "%REPO_ROOT%"
 
 echo.
 echo ==============================================================
-echo   DONE! OpenCV + FaceAccess.exe are ready.
-echo   Double-click "FaceAccess FaceID" on your Desktop!
+echo   DONE! OpenCV + Cerberus.exe are ready.
+echo   Double-click "Cerberus" on your Desktop!
 echo ==============================================================
 pause
 exit /b 0

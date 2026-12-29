@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <string>
 
-namespace faceaccess {
+namespace cerberus {
 
 enum class ThemeMode {
     Light,
@@ -64,10 +64,10 @@ inline ThemeMode parse_theme(const std::string& raw) {
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
-    if (lower == "dark" || lower == "1" || lower == "true") {
-        return ThemeMode::Dark;
+    if (lower == "light" || lower == "0" || lower == "false") {
+        return ThemeMode::Light;
     }
-    return ThemeMode::Light;
+    return ThemeMode::Dark;
 }
 
 inline ThemeMode toggle_theme_mode(ThemeMode mode) {
@@ -78,29 +78,29 @@ inline ThemePalette get_theme_palette(ThemeMode mode) {
     if (mode == ThemeMode::Dark) {
         return ThemePalette{
             ThemeMode::Dark,
-            {1, 4, 13},     // window_bg
-            {2, 8, 24},     // titlebar_bg
-            {3, 10, 30},     // sidebar_bg
-            {5, 16, 42},     // card_bg
-            {9, 28, 68},     // card_hover
-            {10, 40, 96},     // card_selected
-            {20, 52, 104},     // border
-            {47, 155, 255},   // border_active
-            {213, 233, 255},  // text_primary
-            {127, 156, 196},  // text_muted
-            {47, 155, 255},  // brand_badge
-            {1, 4, 13},     // brand_text
-            {11, 86, 201},   // accent
-            {20, 112, 238},   // accent_hover
-            {255, 255, 255},  // accent_text
-            {116, 198, 92},   // tag_green      (#74c65c)
-            {94, 156, 246},   // tag_blue       (#5e9cf6)
-            {226, 178, 72},   // tag_amber      (#e2b248)
-            {52, 211, 153},   // success        (#34d399)
-            {245, 191, 66},   // warning        (#f5bf42)
-            {239, 98, 98},    // danger         (#ef6262)
-            {1, 3, 10},     // log_bg
-            {159, 202, 255},  // log_text
+            {4, 10, 24},      // window_bg      (#040a18)
+            {5, 14, 32},      // titlebar_bg    (#050e20)
+            {4, 12, 28},      // sidebar_bg     (#040c1c)
+            {8, 22, 46},      // card_bg        (#08162e)
+            {12, 36, 68},     // card_hover     (#0c2444)
+            {10, 40, 78},     // card_selected  (#0a284e)
+            {36, 92, 140},    // border         (#245c8c)
+            {62, 197, 255},   // border_active  (#3ec5ff)
+            {215, 236, 255},  // text_primary   (#d7ecff)
+            {120, 164, 196},  // text_muted     (#78a4c4)
+            {18, 70, 120},    // brand_badge    (#124678)
+            {190, 236, 255},  // brand_text     (#beecff)
+            {28, 130, 210},   // accent         (#1c82d2)
+            {70, 190, 255},   // accent_hover   (#46beff)
+            {232, 247, 255},  // accent_text
+            {80, 210, 170},   // tag_green
+            {62, 197, 255},   // tag_blue
+            {226, 178, 72},   // tag_amber
+            {52, 211, 153},   // success
+            {245, 191, 66},   // warning
+            {255, 90, 106},   // danger
+            {3, 8, 18},       // log_bg
+            {176, 220, 245},  // log_text
             true,
         };
     }
@@ -160,4 +160,4 @@ inline float unscale_px_dip(int physical_px, float dpi_scale) {
     return static_cast<float>(physical_px) / safe_scale;
 }
 
-}  // namespace faceaccess
+}  // namespace cerberus

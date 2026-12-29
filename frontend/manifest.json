@@ -3,8 +3,7 @@
   "short_name": "Cerberus",
   "start_url": "/index.html",
   "display": "standalone",
-  "background_color": "#01040d",
-  "theme_color": "#031030",
-  "icons": [{"src": "/favicon.png", "sizes": "192x192", "type": "image/png"}, {"src": "/assets/cerberus.png", "sizes": "512x512", "type": "image/png"}],
+  "background_color": "#0b1120",
+  "theme_color": "#2563eb",
   "lang": "ru"
 }

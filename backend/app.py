@@ -2,8 +2,8 @@
 Веб-сервер Data Plane с RBAC и разделением плоскостей (`backend/app.py`, v5.0).
 ===============================================================================
 
-Двухуровневая архитектура FaceAccess v5.0 (152-ФЗ, принцип наименьших привилегий):
-  1. **Control Plane (`FaceAccess.exe` — локальная C++ консоль администратора)**:
+Двухуровневая архитектура Cerberus v5.0 (152-ФЗ, принцип наименьших привилегий):
+  1. **Control Plane (`Cerberus.exe` — локальная C++ консоль администратора)**:
      Работает ТОЛЬКО на сервере. Вкл/выкл веб-сервера, подтверждение заявок на аккаунты
      с назначением роли, управление камерами и зонами, ключи AES-256/HMAC, пароли БД,
      бэкапы и полный аудит-лог.
@@ -45,10 +45,8 @@ for _candidate in (_ROOT, _ROOT / "face_recognition_module"):
 
 from modules.access_control import (
     CONTROL_PLANE_ONLY_MESSAGE,
-    ROLE_DEFINITIONS,
     assert_account_can_login,
     can_perform_action,
-    is_self_scoped_role,
 )
 from modules.database import (
     CLOUD_DB_PRESETS,
@@ -391,7 +389,7 @@ def create_app(
         from face_recognizer import get_openapi_spec
     except Exception:
         def get_openapi_spec() -> Dict[str, Any]:
-            return {"openapi": "3.0.3", "info": {"title": "FaceAccess Data Plane API", "version": "5.0.0"}}
+            return {"openapi": "3.0.3", "info": {"title": "Cerberus Data Plane API", "version": "5.0.0"}}
 
     cfg = config or get_config()
     database = db or Database(cfg.sqlite_path)
@@ -407,11 +405,11 @@ def create_app(
     app.config["MAX_CONTENT_LENGTH"] = cfg.max_upload_mb * 1024 * 1024
     app.config["JSON_AS_ASCII"] = False
 
-    app.extensions["faceaccess_config"] = cfg
-    app.extensions["faceaccess_db"] = database
-    app.extensions["faceaccess_ml"] = ml_service
+    app.extensions["cerberus_config"] = cfg
+    app.extensions["cerberus_db"] = database
+    app.extensions["cerberus_ml"] = ml_service
 
-    # Автоудаление устаревших данных БД по настройкам из `faceaccess_settings.json` (по умолчанию 7 дней)
+    # Автоудаление устаревших данных БД по настройкам из `cerberus_settings.json` (по умолчанию 7 дней)
     retention_settings_path = ensure_retention_settings_file(resolve_settings_path(_ROOT))
     retention_desktop_dir = Path(
         os.environ.get("FACEACCESS_DESKTOP_DATA_DIR") or str(_ROOT / "desktop_data")
@@ -436,8 +434,8 @@ def create_app(
         ),
     )
     retention_scheduler.start()
-    app.extensions["faceaccess_retention"] = retention_scheduler
-    app.extensions["faceaccess_settings_path"] = retention_settings_path
+    app.extensions["cerberus_retention"] = retention_scheduler
+    app.extensions["cerberus_settings_path"] = retention_settings_path
 
     def _web_access_mode() -> str:
         raw = os.environ.get("WEB_ACCESS_MODE", "").strip().lower()
@@ -449,6 +447,31 @@ def create_app(
             return "local"
         return "lan" if cfg.host in ("0.0.0.0", "::") else "local"
 
+    session_cookie_name = "cerberus_session"
+
+    def _request_is_secure() -> bool:
+        if request.is_secure:
+            return True
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        return trust_proxy and forwarded_proto == "https"
+
+    def _cookie_is_secure() -> bool:
+        configured = os.environ.get("CERBERUS_COOKIE_SECURE", "").strip().lower()
+        return configured in {"1", "true", "yes", "on"} or _request_is_secure() or (
+            os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"}
+        )
+
+    def _client_ip() -> str:
+        trust_proxy = os.environ.get("CERBERUS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+        if trust_proxy:
+            forwarded = request.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+            try:
+                return str(ipaddress.ip_address(forwarded))
+            except ValueError:
+                pass
+        return request.remote_addr or "unknown"
+
     @app.after_request
     def _apply_cors_and_security_headers(response):
         origin = request.headers.get("Origin", "")
@@ -457,10 +480,19 @@ def create_app(
         if _is_origin_allowed(origin, cfg, same_host_origin, mode in ("lan", "public")):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
-            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Token, X-Cerberus-Request"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        if response.status_code == 401 and request.cookies.get(session_cookie_name) and not request.headers.get("Authorization", "").lower().startswith("bearer "):
+            response.delete_cookie(session_cookie_name, path="/", secure=_cookie_is_secure(), httponly=True, samesite="Strict")
+        if _request_is_secure():
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     @app.before_request
@@ -480,15 +512,26 @@ def create_app(
                         return jsonify({"error": "Веб-портал работает в режиме «Только этот ПК» (127.0.0.1)."}), 403
                 except ValueError:
                     pass
+        if os.environ.get("CERBERUS_REQUIRE_HTTPS", "").strip().lower() in {"1", "true", "yes", "on"} and not _request_is_secure():
+            return jsonify({"error": "Для веб-портала обязательно HTTPS-соединение.", "code": "https_required"}), 426
         if request.method == "OPTIONS":
             return Response(status=204)
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.cookies.get(session_cookie_name)
+            and not request.headers.get("Authorization", "").lower().startswith("bearer ")
+            and request.path not in {"/api/auth/login", "/api/auth/request-access"}
+        ):
+            origin = request.headers.get("Origin", "").rstrip("/")
+            if not origin or origin != request.host_url.rstrip("/"):
+                return jsonify({"error": "Запрос отклонён проверкой CSRF Origin.", "code": "csrf_rejected"}), 403
         return None
 
     def _extract_bearer_token() -> str:
         header = request.headers.get("Authorization", "")
         if header.lower().startswith("bearer "):
             return header[7:].strip()
-        return ""
+        return request.cookies.get(session_cookie_name, "").strip()
 
     def _control_plane_forbidden():
         return (
@@ -505,7 +548,7 @@ def create_app(
     def require_auth(permission: Optional[str] = None) -> Callable:
         """
         Проверяет Bearer-токен, статус аккаунта (`approved`) и разрешение RBAC.
-        При блокировке аккаунта в FaceAccess.exe немедленно возвращает `code: account_blocked`.
+        При блокировке аккаунта в Cerberus.exe немедленно возвращает `code: account_blocked`.
         """
 
         def decorator(fn: Callable) -> Callable:
@@ -517,7 +560,7 @@ def create_app(
                     return (
                         jsonify(
                             {
-                                "error": "Ваш аккаунт заблокирован администратором в FaceAccess.exe.",
+                                "error": "Ваш аккаунт заблокирован администратором в Cerberus.exe.",
                                 "code": "account_blocked",
                                 "blocked": True,
                             }
@@ -528,7 +571,7 @@ def create_app(
                     return (
                         jsonify(
                             {
-                                "error": "Заявка на доступ ожидает подтверждения администратором в FaceAccess.exe.",
+                                "error": "Заявка на доступ ожидает подтверждения администратором в Cerberus.exe.",
                                 "code": "account_pending",
                             }
                         ),
@@ -544,7 +587,10 @@ def create_app(
                         ),
                         401,
                     )
-                if permission and permission not in set(user.get("permissions") or []):
+                granted = set(user.get("permissions") or [])
+                if permission and permission not in granted and not (
+                    permission == "dashboard:read" and "dashboard:self" in granted
+                ):
                     return (
                         jsonify(
                             {
@@ -572,10 +618,10 @@ def create_app(
         return jsonify(
             {
                 "status": "ok",
-                "service": "FaceAccess Data Plane",
+                "service": "Cerberus Data Plane",
                 "version": "5.0.0",
                 "plane": "data_plane",
-                "control_plane": "FaceAccess.exe (local C++17 Admin Console)",
+                "control_plane": "Cerberus.exe (local C++17 Admin Console)",
                 "web_access_mode": web_mode,
                 "db_backend": cfg.db_backend,
                 "ydb_name": "sql-base-face-id",
@@ -601,7 +647,7 @@ def create_app(
                 "version": "5.0.0",
                 "architecture": "Control Plane / Data Plane Separation + RBAC (152-FZ)",
                 "control_plane": {
-                    "component": "FaceAccess.exe (C++17 + Python ML Worker)",
+                    "component": "Cerberus.exe (C++17 + Python ML Worker)",
                     "exposure": "Локально на сервере (недоступен из интернета)",
                     "capabilities": [
                         "Включение / выключение веб-сервера одной кнопкой",
@@ -617,9 +663,8 @@ def create_app(
                     "exposure": "Удалённый доступ по сети / браузеру",
                     "admin_mutations_allowed": False,
                     "roles": {
-                        k: {"label": v["label"], "description": v["description"], "pages": v["pages"]}
-                        for k, v in ROLE_DEFINITIONS.items()
-                        if k != "admin"
+                        r["name"]: {"label": r["label"], "description": r["description"], "pages": r["pages"]}
+                        for r in database.list_roles()
                     },
                 },
                 "cloud_db": {
@@ -644,11 +689,11 @@ def create_app(
 
     @app.post("/api/auth/setup-admin")
     def api_setup_admin():
-        """Отключено: вход без регистрации и подтверждения в FaceAccess.exe запрещён."""
+        """Отключено: вход без регистрации и подтверждения в Cerberus.exe запрещён."""
         return (
             jsonify(
                 {
-                    "error": "Вход без регистрации отключён. Подайте заявку во вкладке «Заявка на доступ» и подтвердите аккаунт в локальном приложении FaceAccess.exe.",
+                    "error": "Вход без регистрации отключён. Подайте заявку во вкладке «Заявка на доступ» и подтвердите аккаунт в локальном приложении Cerberus.exe.",
                     "control_plane_only": True,
                 }
             ),
@@ -660,16 +705,17 @@ def create_app(
         """
         Сотрудник отправляет заявку на доступ к веб-порталу.
         Аккаунт создаётся в статусе `pending` — вход откроется ТОЛЬКО после подтверждения
-        и назначения роли администратором в локальном C++ приложении FaceAccess.exe!
+        и назначения роли администратором в локальном C++ приложении Cerberus.exe!
         """
         payload = request.get_json(silent=True) or {}
         first_name = str(payload.get("first_name", "")).strip()
         last_name = str(payload.get("last_name", "")).strip()
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
-        requested_role = str(payload.get("requested_role", "employee")).strip().lower()
-        if requested_role not in {"manager", "security", "employee", "staff"}:
-            requested_role = "employee"
+        requested_role = str(payload.get("requested_role", "")).strip().lower()
+        known = {r["name"] for r in database.list_roles()}
+        if requested_role not in known:
+            return jsonify({"error": "Такой роли нет. Выберите роль из списка.", "roles": sorted(known)}), 400
 
         if not first_name:
             return jsonify({"error": "Укажите ваше имя"}), 400
@@ -686,14 +732,14 @@ def create_app(
                 password=password,
                 requested_role=requested_role,
                 phone=str(payload.get("phone", "")),
-                linked_person_name=str(payload.get("linked_person_name", "")),
+                linked_person_name="",
             )
         except Exception:
             return jsonify({"error": "Пользователь с таким email уже существует"}), 409
 
         database.log_admin_action(
             email,
-            f"Заявка на доступ к сайту (желаемая роль: {requested_role}) — ожидает подтверждения в FaceAccess.exe",
+            f"Заявка на доступ к сайту (желаемая роль: {requested_role}) — ожидает подтверждения в Cerberus.exe",
             "bi-person-plus",
             "warning",
         )
@@ -704,7 +750,7 @@ def create_app(
                     "status": "pending",
                     "user": user,
                     "request": user,
-                    "message": "Заявка отправлена! Администратор подтвердит ваш аккаунт и назначит роль в приложении FaceAccess.exe.",
+                    "message": "Заявка отправлена! Администратор подтвердит ваш аккаунт и назначит роль в приложении Cerberus.exe.",
                 }
             ),
             201,
@@ -716,7 +762,16 @@ def create_app(
         email = str(payload.get("email", "")).strip()
         password = str(payload.get("password", ""))
         remember = bool(payload.get("remember", False))
+        client_ip = _client_ip()
+        if database.is_login_rate_limited(email, client_ip):
+            response = jsonify({"error": "Слишком много неудачных попыток входа. Повторите через 15 минут.", "code": "rate_limited"})
+            response.headers["Retry-After"] = "900"
+            return response, 429
         user = database.authenticate_user(email, password)
+        if user is None:
+            database.record_login_failure(email, client_ip)
+        else:
+            database.clear_login_failures(email, client_ip)
         ok, err_msg, code = assert_account_can_login(user)
         if not ok or user is None:
             status_val = str(user.get("account_status", "")).strip().lower() if user else ""
@@ -734,13 +789,23 @@ def create_app(
             "bi-box-arrow-in-right",
             "primary",
         )
-        return jsonify({"user": user, "token": token})
+        response = jsonify({"user": user})
+        response.set_cookie(
+            session_cookie_name, token,
+            max_age=14 * 24 * 60 * 60 if remember else None,
+            httponly=True, secure=_cookie_is_secure(), samesite="Strict", path="/",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/auth/logout")
     @require_auth()
     def api_logout():
         database.delete_session(g.current_token)
-        return jsonify({"ok": True})
+        response = jsonify({"ok": True})
+        response.delete_cookie(session_cookie_name, path="/", secure=_cookie_is_secure(), httponly=True, samesite="Strict")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/api/auth/me")
     @require_auth()
@@ -770,7 +835,7 @@ def create_app(
         new_pw = str(payload.get("new_password", ""))
         if len(new_pw) < 8:
             return jsonify({"error": "Новый пароль должен быть не короче 8 символов"}), 400
-        ok = database.change_user_password(g.current_user["id"], old_pw, new_pw)
+        ok = database.change_user_password(g.current_user["id"], old_pw, new_pw, current_token=g.current_token)
         if not ok:
             return jsonify({"error": "Старый пароль введён неверно"}), 400
         database.log_admin_action(g.current_user["email"], "Сменил пароль своей учётной записи", "bi-key-fill", "warning")
@@ -779,11 +844,12 @@ def create_app(
     @app.get("/api/profile/audit")
     @require_auth(permission="profile:self")
     def api_profile_audit():
-        # Сотрудник/персонал видит только свои записи аудита
-        all_items = database.list_admin_actions(limit=50)
-        if is_self_scoped_role(g.current_user["role"]):
-            email = g.current_user["email"].lower()
-            all_items = [a for a in all_items if str(a.get("user_email", "")).lower() == email]
+        # Профиль даёт доступ только к собственным событиям; флаг self_scoped не является ACL.
+        email = g.current_user["email"].lower()
+        all_items = [
+            a for a in database.list_admin_actions(limit=200)
+            if str(a.get("user_email", "")).lower() == email
+        ]
         return jsonify({"items": all_items[:30]})
 
     # ------------------------------------------------------------------
@@ -792,17 +858,21 @@ def create_app(
     @app.get("/api/my-attendance")
     @require_auth()
     def api_my_attendance():
+        permissions = set(g.current_user.get("permissions") or [])
+        if not ({"attendance:read_self", "attendance:read_all", "dashboard:self", "dashboard:read"} & permissions):
+            return jsonify({"error": "Недостаточно прав для просмотра личной посещаемости."}), 403
         person_name = g.current_user.get("linked_person_name") or g.current_user.get("full_name") or ""
         summary = database.get_personal_attendance_summary(person_name)
         summary["role"] = g.current_user["role"]
         summary["role_label"] = g.current_user["role_label"]
-        return jsonify(summary)
+        return jsonify({"summary": summary, **summary})
 
     @app.get("/api/dashboard")
-    @require_auth()
+    @require_auth(permission="dashboard:read")
     def api_dashboard():
         user = g.current_user
-        if is_self_scoped_role(user["role"]):
+        user_permissions = set(user.get("permissions") or [])
+        if "dashboard:self" in user_permissions and "dashboard:read" not in user_permissions:
             person_name = user.get("linked_person_name") or user.get("full_name") or ""
             summary = database.get_personal_attendance_summary(person_name)
             return jsonify(
@@ -838,7 +908,7 @@ def create_app(
         return None
 
     # ------------------------------------------------------------------
-    # 3.1 МОСТ ЖИВЫХ КАМЕР И ФОТО-СИНХРОНИЗАЦИИ (FaceAccess.exe <-> Веб-портал)
+    # 3.1 МОСТ ЖИВЫХ КАМЕР И ФОТО-СИНХРОНИЗАЦИИ (Cerberus.exe <-> Веб-портал)
     # ------------------------------------------------------------------
     desktop_data_dir = Path(
         os.environ.get("FACEACCESS_DESKTOP_DATA_DIR") or str(_ROOT / "desktop_data")
@@ -896,7 +966,7 @@ def create_app(
     ) -> Dict[str, Any]:
         """
         Сохраняет фото-снимок с веб-портала в `desktop_data/journal_photos/` и отправляет
-        событие в `desktop_data/web_inbox/`, чтобы FaceAccess.exe мгновенно показал фото в журнале.
+        событие в `desktop_data/web_inbox/`, чтобы Cerberus.exe мгновенно показал фото в журнале.
         """
         nonlocal _web_snap_seq
         status_raw = str(result.get("status", "")).strip().lower()
@@ -984,7 +1054,7 @@ def create_app(
                 del ml_service.recent_camera_events[30:]
             return {"synced_to_desktop": True, "snapshot_url": snap_url, "snapshot_path": str(snap_path)}
         except Exception as exc:
-            logger.warning("Не удалось отправить фото-снимок в FaceAccess.exe: %s", exc)
+            logger.warning("Не удалось отправить фото-снимок в Cerberus.exe: %s", exc)
             return {"synced_to_desktop": False, "snapshot_url": ""}
 
     @app.post("/api/camera/recognize")
@@ -1017,8 +1087,8 @@ def create_app(
     class _ServerCameraBridge:
         """
         Отдаёт сайту плавный HD-видеопоток камеры (~25-30 FPS, 1280x720) без браузерного getUserMedia:
-          1) Приоритет 1: если камера запущена в FaceAccess.exe, читает свежий HD JPEG из live_bridge.
-          2) Приоритет 2: если FaceAccess.exe не держит камеру, открывает выбранную камеру из реестра
+          1) Приоритет 1: если камера запущена в Cerberus.exe, читает свежий HD JPEG из live_bridge.
+          2) Приоритет 2: если Cerberus.exe не держит камеру, открывает выбранную камеру из реестра
              напрямую через серверный OpenCV (работает по HTTP на любых устройствах в Wi-Fi!).
         """
 
@@ -1058,7 +1128,7 @@ def create_app(
                     "active": True,
                     "source": "desktop_app",
                     "camera_index": desktop.get("camera_index", 0),
-                    "camera_label": desktop.get("camera_label") or "Камера FaceAccess.exe",
+                    "camera_label": desktop.get("camera_label") or "Камера Cerberus.exe",
                     "frame_width": int(desktop.get("frame_width", 1280) or 1280),
                     "frame_height": int(desktop.get("frame_height", 720) or 720),
                     "faces": int(desktop.get("faces", 0)),
@@ -1123,7 +1193,7 @@ def create_app(
 
         def _resolve_allowed_camera(self, requested_id: str) -> tuple[str, str]:
             """
-            Выбирает камеру СТРОГО из реестра камер, настроенных администратором в FaceAccess.exe
+            Выбирает камеру СТРОГО из реестра камер, настроенных администратором в Cerberus.exe
             (защита от произвольных путей/URL из браузера).
             """
             configured = database.list_cameras()
@@ -1145,15 +1215,15 @@ def create_app(
             return "0", "Камера #0 (Главный вход)"
 
         def start(self, requested_id: str = "") -> Dict[str, Any]:
-            # Если FaceAccess.exe уже транслирует камеру — подключаемся к его потоку, не ломая DirectShow!
+            # Если Cerberus.exe уже транслирует камеру — подключаемся к его потоку, не ломая DirectShow!
             desktop = self.read_desktop_meta()
             if desktop is not None:
                 return {
                     "ok": True,
                     "active": True,
                     "source": "desktop_app",
-                    "camera_label": desktop.get("camera_label") or "Камера FaceAccess.exe",
-                    "message": "Подключено к живому HD-потоку из приложения FaceAccess.exe",
+                    "camera_label": desktop.get("camera_label") or "Камера Cerberus.exe",
+                    "message": "Подключено к живому HD-потоку из приложения Cerberus.exe",
                 }
 
             src, lbl = self._resolve_allowed_camera(requested_id)
@@ -1166,7 +1236,7 @@ def create_app(
                     "ok": False,
                     "active": False,
                     "source": "unavailable",
-                    "message": "Запустите камеру в приложении FaceAccess.exe — поток появится здесь автоматически.",
+                    "message": "Запустите камеру в приложении Cerberus.exe — поток появится здесь автоматически.",
                 }
 
             src_arg: Any = int(src) if src.isdigit() else src
@@ -1181,7 +1251,7 @@ def create_app(
                     "ok": False,
                     "active": False,
                     "source": "unavailable",
-                    "message": f"Камера «{lbl}» не запущена. Включите её в FaceAccess.exe — видеопоток появится здесь автоматически.",
+                    "message": f"Камера «{lbl}» не запущена. Включите её в Cerberus.exe — видеопоток появится здесь автоматически.",
                 }
 
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
@@ -1204,7 +1274,7 @@ def create_app(
                         with self._lock:
                             if not self._running:
                                 break
-                        # Если админ запустил камеру в FaceAccess.exe — уступаем устройство ему
+                        # Если админ запустил камеру в Cerberus.exe — уступаем устройство ему
                         if self.read_desktop_meta() is not None:
                             break
                         ok, frame = cap.read()
@@ -1323,7 +1393,7 @@ def create_app(
             result = ml_service.recognize_frame(frame, camera_id=cam_id, with_extras=True)
         else:
             result = {"status": "snapshot_saved", "matched": False, "camera_id": cam_id}
-        # Всегда отправляем снимок в FaceAccess.exe, чтобы фото с веб-портала появлялось в журнале приложения!
+        # Всегда отправляем снимок в Cerberus.exe, чтобы фото с веб-портала появлялось в журнале приложения!
         sync_info = _publish_web_snapshot_to_desktop(frame, result, cam_id, manual=True, raw_jpeg=jpeg_bytes)
         result["synced_to_desktop"] = bool(sync_info["synced_to_desktop"])
         if sync_info["snapshot_url"]:
@@ -1334,7 +1404,7 @@ def create_app(
     @require_auth(permission="camera:view")
     def api_camera_log():
         events = list(ml_service.recent_camera_events)
-        # Дополняем событиями, записанными в общую БД из настольного FaceAccess.exe
+        # Дополняем событиями, записанными в общую БД из настольного Cerberus.exe
         if len(events) < 20:
             att_rows = database.list_attendance(limit=20)
             for row in att_rows:
@@ -1349,13 +1419,14 @@ def create_app(
                         "name": name or "Неизвестное лицо",
                         "status": str(row.get("status", "Присутствует")),
                         "confidence": conf_val,
-                        "camera_id": str(row.get("camera_id") or "FaceAccess.exe"),
+                        "camera_id": str(row.get("camera_id") or "Cerberus.exe"),
                         "time": f"{row.get('date', '')} {row.get('check_in', '')}".strip(),
                     }
                 )
         return jsonify({"events": events[:25]})
 
     @app.get("/api/cameras")
+    @app.get("/api/cameras/grid")
     @require_auth(permission="camera:view")
     def api_cameras_grid():
         grid = ml_service.get_cameras_grid()
@@ -1377,6 +1448,11 @@ def create_app(
         cam_id = str(payload.get("camera_id", "cam-1"))
         ml_service.health.heartbeat(cam_id)
         return jsonify({"ok": True, "camera_id": cam_id})
+
+    @app.get("/api/roles/public")
+    def api_roles_public():
+        roles = [{"name": r["name"], "label": r["label"]} for r in database.list_roles()]
+        return jsonify({"roles": roles})
 
     @app.get("/api/permissions")
     @require_auth(permission="roles:manage")
@@ -1413,22 +1489,28 @@ def create_app(
         current = next((r for r in database.list_roles() if r["name"] == role_name), None)
         if current is None:
             return jsonify({"error": "Роль не найдена"}), 404
-        role = database.upsert_role(
-            name=role_name,
-            label=str(payload.get("label", current["label"])),
-            description=str(payload.get("description", current["description"])),
-            landing=str(payload.get("landing", current["landing"])),
-            pages=payload.get("pages", current["pages"]),
-            permissions=payload.get("permissions", current["permissions"]),
-            self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
-        )
+        try:
+            role = database.upsert_role(
+                name=role_name,
+                label=str(payload.get("label", current["label"])),
+                description=str(payload.get("description", current["description"])),
+                landing=str(payload.get("landing", current["landing"])),
+                pages=payload.get("pages", current["pages"]),
+                permissions=payload.get("permissions", current["permissions"]),
+                self_scoped=bool(payload.get("self_scoped", current["self_scoped"])),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         return jsonify({"role": role})
 
     @app.delete("/api/roles/<string:role_name>")
     @require_auth(permission="roles:manage")
     def api_roles_delete(role_name: str):
-        if not database.delete_role(role_name):
-            return jsonify({"error": "Роль не удалена (нет такой или это системная роль)"}), 400
+        try:
+            if not database.delete_role(role_name):
+                return jsonify({"error": "Роль не найдена"}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
         return jsonify({"ok": True})
 
     @app.get("/api/reid/map")
@@ -1443,9 +1525,14 @@ def create_app(
     @require_auth()
     def api_attendance_list():
         user = g.current_user
-        exact_name = None
-        if is_self_scoped_role(user["role"]):
-            exact_name = user.get("linked_person_name") or user.get("full_name") or "__none__"
+        permissions = set(user.get("permissions") or [])
+        can_read_all = "attendance:read_all" in permissions
+        can_read_self = "attendance:read_self" in permissions
+        if not (can_read_all or can_read_self):
+            return jsonify({"error": "Недостаточно прав для чтения журнала посещений."}), 403
+        exact_name = None if can_read_all else (
+            user.get("linked_person_name") or user.get("full_name") or "__none__"
+        )
         rows = database.list_attendance(
             event_date=request.args.get("date") or None,
             date_from=request.args.get("date_from") or None,
@@ -1475,13 +1562,20 @@ def create_app(
     @require_auth(permission="attendance:export")
     def api_attendance_export():
         fmt = request.args.get("format", "csv").strip().lower()
+        permissions = set(g.current_user.get("permissions") or [])
+        if "attendance:read_all" not in permissions and "attendance:read_self" not in permissions:
+            return jsonify({"error": "Недостаточно прав для экспорта журнала посещений."}), 403
+        exact_name = None if "attendance:read_all" in permissions else (
+            g.current_user.get("linked_person_name") or g.current_user.get("full_name") or "__none__"
+        )
         rows = database.list_attendance(
             event_date=request.args.get("date") or None,
             date_from=request.args.get("date_from") or None,
             date_to=request.args.get("date_to") or None,
-            search=request.args.get("search") or None,
-            group_name=request.args.get("group") or None,
+            search=None if exact_name else (request.args.get("search") or None),
+            group_name=None if exact_name else (request.args.get("group") or None),
             status=request.args.get("status") or None,
+            exact_person_name=exact_name,
             limit=5000,
         )
         headers = ["Дата", "ФИО", "Группа", "Вход", "Выход", "Статус", "Камера", "Уверенность"]
@@ -1490,7 +1584,7 @@ def create_app(
             for r in rows
         ]
         if fmt == "pdf":
-            html_doc = build_printable_html_report("Журнал посещений FaceAccess", headers, table)
+            html_doc = build_printable_html_report("Журнал посещений Cerberus", headers, table)
             return Response(html_doc, mimetype="text/html; charset=utf-8")
         excel_mode = fmt in {"excel", "xlsx"}
         raw = build_csv_bytes(headers, table, excel_bom=excel_mode)
@@ -1503,7 +1597,7 @@ def create_app(
 
     # ------------------------------------------------------------------
     # 5. БАЗА ЛЮДЕЙ (на сайте — ТОЛЬКО чтение для Охранника/Начальника;
-    #    добавление/удаление биометрии — строго локально в FaceAccess.exe!)
+    #    добавление/удаление биометрии — строго локально в Cerberus.exe!)
     # ------------------------------------------------------------------
     @app.get("/api/people")
     @require_auth(permission="people:read")
@@ -1714,7 +1808,7 @@ def create_app(
             "unconfigured_count": len(unconfigured),
             "weekdays": serialize_weekdays_meta(),
             "presets": presets,
-            "can_edit": can_perform_action(user["role"], "schedule:write"),
+            "can_edit": "schedule:write" in set(user.get("permissions") or []),
         }
 
     @app.get("/api/schedules")
@@ -1824,7 +1918,7 @@ def create_app(
     # 8. АДМИНИСТРАТИВНЫЕ МАРШРУТЫ — ФИЗИЧЕСКИ ЗАБЛОКИРОВАНЫ В DATA PLANE (403)
     # ------------------------------------------------------------------
     @app.get("/api/settings")
-    @require_auth()
+    @require_auth(permission="camera:view")
     def api_settings_get():
         ret = load_retention_settings(retention_settings_path)
         return jsonify(
@@ -1856,7 +1950,7 @@ def create_app(
         confs = [float(r["confidence"]) for r in all_rows if r.get("confidence")]
         avg_conf_pct = round((sum(confs) / len(confs)) * 100.0, 1) if confs else 0.0
         web_mode = _web_access_mode()
-        # Читаем актуальную выбранную БД из .env / окружения, чтобы переключение в FaceAccess.exe отражалось сразу
+        # Читаем актуальную выбранную БД из .env / окружения, чтобы переключение в Cerberus.exe отражалось сразу
         env_file = _ROOT / ".env"
         if env_file.exists():
             try:
@@ -1871,7 +1965,7 @@ def create_app(
         live_db = detect_db_config(cfg.sqlite_path)
         live_retention = load_retention_settings(retention_settings_path)
         payload_about: Dict[str, Any] = {
-            "app_name": "FaceAccess",
+            "app_name": "Cerberus",
             "version": "5.0.0",
             "plane": "Data Plane (Web Portal)",
             "web_access_mode": web_mode,
@@ -1903,7 +1997,8 @@ def create_app(
     @app.get("/api/pwa/sync")
     @require_auth()
     def api_pwa_sync():
-        return jsonify(ml_service.get_pwa_sync())
+        # Offline bundle may contain face embeddings and audit material; it is not a web export API.
+        return _control_plane_forbidden()
 
     @app.post("/api/bot/max/webhook")
     def api_max_bot_webhook():

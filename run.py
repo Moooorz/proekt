@@ -1,5 +1,5 @@
 """
-Единая точка запуска ВСЕГО проекта FaceAccess (`run.py`).
+Единая точка запуска ВСЕГО проекта Cerberus (`run.py`).
 =========================================================
 
 Зачем нужен этот файл (простыми словами):
@@ -24,7 +24,7 @@ from backend.config import get_config
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Запуск FaceAccess (Веб-версия или временное настольное окно --gui)")
+    parser = argparse.ArgumentParser(description="Запуск Cerberus (Веб-версия или временное настольное окно --gui)")
     parser.add_argument("--gui", action="store_true", help="Открыть удобное настольное диалоговое окно (работает без сайта и БД!)")
     parser.add_argument("--host", default=None, help="IP-адрес сервера (по умолчанию из .env или 127.0.0.1)")
     parser.add_argument("--port", type=int, default=None, help="Порт сервера (по умолчанию из .env или 5000)")
@@ -50,19 +50,19 @@ def main() -> None:
     app = create_app(config=cfg)
 
     if not args.no_warmup:
-        print("Прогреваем нейросеть face_recognizer...")
+        print("⏳ Прогреваем нейросеть face_recognizer...")
         try:
-            ml = app.extensions["faceaccess_ml"]
+            ml = app.extensions["cerberus_ml"]
             warm = ml.warmup()
-            print(f"Нейросеть прогрета за {warm.get('warmup_ms', 0)} мс")
+            print(f"✅ Нейросеть прогрета за {warm.get('warmup_ms', 0)} мс")
         except Exception as exc:
-            print(f"Прогрев пропущен ({exc}) — нейросеть загрузится при первом кадре.")
+            print(f"⚠️ Прогрев пропущен ({exc}) — нейросеть загрузится при первом кадре.")
 
     host = args.host or cfg.host
     port = args.port or cfg.port
 
     print("\n" + "=" * 64)
-    print(f"FaceAccess запущен! Откройте в браузере: http://{host}:{port}/")
+    print(f"Cerberus запущен! Откройте в браузере: http://{host}:{port}/")
     print(f"Папка фронтенда: {cfg.frontend_dir} ({'найдена' if cfg.frontend_dir.exists() else 'НЕ НАЙДЕНА!'})")
     print(f"База данных:     {cfg.db_backend.upper()} ({cfg.sqlite_path})")
     print(f"Шифрование лиц:  {'AES-256-GCM (включено)' if cfg.use_aes_encryption else 'JSON (задайте FACECORE_AES_KEY в .env для 152-ФЗ)'}")
